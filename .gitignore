@@ -1,0 +1,7 @@
+build/
+out/
+*.o
+*.exe
+data/*.fq
+data/*.fa
+!data/sample*
