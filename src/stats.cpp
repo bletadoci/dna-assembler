@@ -41,7 +41,7 @@ void printStats(std::ostream& os, const Stats& s) {
     os << "avg overlap length:        " << s.avgOverlapLength << "\n";
     os << "=== Graph ===\n";
     os << "edges (before/after TR):   " << s.edgesBefore << " / " << s.edgesAfter << "\n";
-    os << "mutual-best links:         " << s.links << "\n";
+    os << "links chosen:              " << s.links << "\n";
     os << "ambiguous junctions:       " << s.ambiguousJunctions << "\n";
     os << "=== Reconstruction ===\n";
     os << "contigs:                   " << s.contigs << "\n";

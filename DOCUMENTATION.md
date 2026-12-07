@@ -331,15 +331,17 @@ subpopulation). It also returns, per read, whether it mapped.
     3. Select non-overlapping anchors from the chain; stretches between anchors are exact matches.
     4. Align each gap between consecutive anchors with a full global edit-distance DP (they are small,
        typically tens of bases) and read the variants off the traceback: mismatch → SNP, run of `I` → INS,
-       run of `D` → DEL. An indel split by a single matching base is merged into one event.
+       run of `D` → DEL. Two indels separated by up to 2 matching bases are merged only if a single indel
+       gives exactly the same sequence; otherwise both are reported.
     5. Flanks before the first and after the last anchor (up to 1000 bp) are aligned the same way.
     6. Gaps whose DP would exceed 16 million cells are not aligned in detail (counted as edit distance,
        no variants), which protects memory.
     7. Produces `cmap` (contig position → reference position), edit distance, aligned/unaligned counts and the
        covered reference interval.
-* **`evaluateVariants(detected, truth, indelTol = 5)`** – a detected variant is a true positive if there is an
-  unmatched truth variant of the same type at the same position (SNP: also the same alt base; INS/DEL: position
-  within ±5 and the same length – indel placement is inherently ambiguous in repeats/homopolymers). Each truth
+* **`evaluateVariants(detected, truth, indelTol = 5, ref = nullptr)`** – a detected variant is a true positive if
+  there is an unmatched truth variant of the same type (SNP: same position and alt base; INS/DEL: position within
+  ±5, and applying either one to the reference gives the same sequence – indel placement is inherently ambiguous
+  in repeats/homopolymers; without `ref` only the lengths are compared). Each truth
   entry can be matched once; a second detection of an already-matched truth variant is ignored (neither TP nor
   FP). Unmatched detections are false positives, unmatched truth entries false negatives.
 
@@ -384,7 +386,8 @@ Definitions:
 * `dnaasm assemble --reads FILE [--ref FILE] [--truth FILE] --out PREFIX [-k] [-w] [--min-overlap] [--err]
   [--min-hits] [--max-occ] [--threads] [--rounds] [--min-support] [--min-frac] [--min-contig]`
   Writes `<out>.contigs.fa`, `<out>.variants.tsv`, `<out>.stats.txt` and prints the statistics. The output
-  folder must exist.
+  folder is created if needed; the exit code is 1 if an output cannot be written. Settings that cannot work
+  (for example `-w 0` or a genome under 500 bp) are rejected with a message.
 * `dnaasm bench --sizes 1000,5000,... [--cov] [--read-len] [--csv FILE]` – for each read count simulates a
   genome of `reads × readLen / cov` bases entirely in memory, assembles it, and prints/writes one CSV row. This is the
   scalability experiment.
@@ -416,7 +419,9 @@ Run `build/dnatests`. Checks:
 4. `alignOverlap`: exact dovetail (length 80), containment, one mismatch (edit distance 1), unrelated reads rejected.
 5. The index finds the true (reverse-strand) overlap and not the unrelated read, with the right diagonal.
 6. `alignToContig` aligns a read with a deletion at the right start with cost 1.
-7. End-to-end on a simulated 30 kb genome: at least one contig, identity > 98 %, > 90 % of reads incorporated,
+7. Over 2,000 random indel cases, applying the reported variants to the reference rebuilds the contig exactly.
+8. Variant scoring rejects an indel of the right length but wrong content, and accepts an equivalent placement.
+9. End-to-end on a simulated 30 kb genome: at least one contig, identity > 98 %, > 90 % of reads incorporated,
    ≥ 70 % of planted variants found, candidate pairs < 5 % of all pairs.
 
 ---
@@ -458,7 +463,7 @@ Run `build/dnatests`. Checks:
 * **Contig ends** with fewer than 2 supporting reads are trimmed, so the reconstruction can be a few bases
   shorter than the genome at each end.
 * **Scoring tolerance.** Indel positions are matched within ±5 bases because the same indel can be placed at
-  different positions in repeats/homopolymers.
+  different positions in repeats/homopolymers. The two placements must still produce the same sequence.
 * **Memory** is dominated by the seed index and the stored overlaps (~1.6 KB per read at 500k reads);
   genomes far beyond a few megabases would need a disk-backed or sharded index.
 * The pipeline is deterministic for a given input and thread count except for the order of equal-score

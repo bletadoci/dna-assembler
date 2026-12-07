@@ -1,5 +1,6 @@
 // dnaasm - DNA genome reconstruction from noisy sequencing reads.
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -40,6 +41,20 @@ Args parseArgs(int argc, char** argv, int first) {
     return a;
 }
 
+// Stops with a message on settings that would crash or give meaningless results.
+void require(bool ok, const char* message) {
+    if (ok) return;
+    std::cerr << message << "\n";
+    std::exit(2);
+}
+
+// Creates the folder an output file goes into. A failure shows up when the file is written.
+void makeParentDir(const std::string& path) {
+    const std::filesystem::path dir = std::filesystem::path(path).parent_path();
+    std::error_code ec;
+    if (!dir.empty()) std::filesystem::create_directories(dir, ec);
+}
+
 Params paramsFrom(const Args& a) {
     Params p;
     p.k = (int)a.num("k", p.k);
@@ -54,17 +69,21 @@ Params paramsFrom(const Args& a) {
     p.minVarFrac = a.num("min-frac", p.minVarFrac);
     p.minContigLen = (int)a.num("min-contig", p.minContigLen);
     p.verbose = a.has("verbose");
-    if (p.k < 8 || p.k > 31) {
-        std::cerr << "k must be in [8, 31]\n";
-        std::exit(2);
-    }
+    require(p.k >= 8 && p.k <= 31, "k must be in [8, 31]");
+    require(p.w >= 1, "w must be at least 1");
+    require(p.minOverlap >= 1, "min-overlap must be at least 1");
+    require(p.maxErr >= 0 && p.maxErr < 1, "err must be in [0, 1)");
+    require(p.minVarSupport >= 1, "min-support must be at least 1");
     return p;
 }
 
 SimParams simFrom(const Args& a) {
     SimParams s;
-    s.genomeLen = (size_t)a.num("genome", (double)s.genomeLen);
-    s.numReads = (size_t)a.num("reads", 0);
+    const double genome = a.num("genome", (double)s.genomeLen), numReads = a.num("reads", 0);
+    require(genome >= 500, "genome must be at least 500");
+    require(numReads >= 0, "reads must not be negative");
+    s.genomeLen = (size_t)genome;
+    s.numReads = (size_t)numReads;
     s.coverage = a.num("cov", s.coverage);
     s.readLenMean = (int)a.num("read-len", s.readLenMean);
     s.readLenSd = (int)a.num("read-sd", s.readLenSd);
@@ -79,6 +98,9 @@ SimParams simFrom(const Args& a) {
     s.uneven = !a.has("even");
     s.qualities = !a.has("no-qual");
     s.seed = (uint64_t)a.num("seed", (double)s.seed);
+    require(s.coverage > 0, "cov must be above 0");
+    require(s.readLenMean >= 1, "read-len must be at least 1");
+    require(s.repeats == 0 || s.repeatLen >= 1, "repeat-len must be at least 1");
     return s;
 }
 
@@ -97,8 +119,9 @@ int cmdSimulate(const Args& a) {
     SimParams sp = simFrom(a);
     const std::string prefix = a.str("out", "data/sim");
     SimData d = simulate(sp);
+    makeParentDir(prefix);
     if (!writeSimData(prefix, d, sp.qualities)) {
-        std::cerr << "could not write files with prefix " << prefix << " (does the folder exist?)\n";
+        std::cerr << "could not write files with prefix " << prefix << "\n";
         return 1;
     }
     std::cout << "genome " << d.ref.size() << " bp, " << d.reads.size() << " reads, " << d.truth.size()
@@ -143,6 +166,7 @@ int cmdAssemble(const Args& a) {
     AssemblyResult res = assembleReads(reads, p, haveRef ? &refSeq : nullptr, haveTruth ? &truth : nullptr);
 
     const std::string out = a.str("out", "out");
+    makeParentDir(out);
     std::vector<Read> contigs;
     for (const auto& c : res.contigs) contigs.push_back({c.name, c.seq, ""});
     bool ok = writeFasta(out + ".contigs.fa", contigs);
@@ -150,8 +174,11 @@ int cmdAssemble(const Args& a) {
     std::ofstream so(out + ".stats.txt");
     if (so) printStats(so, res.stats);
     else ok = false;
-    if (!ok) std::cerr << "warning: could not write all outputs under prefix '" << out << "' (folder missing?)\n";
     printStats(std::cout, res.stats);
+    if (!ok) {
+        std::cerr << "error: could not write all outputs under prefix '" << out << "'\n";
+        return 1;
+    }
     std::cout << "outputs: " << out << ".contigs.fa, " << out << ".variants.tsv, " << out << ".stats.txt\n";
     return 0;
 }
@@ -166,12 +193,20 @@ int cmdBench(const Args& a) {
     Params p = paramsFrom(a);
     SimParams sp = simFrom(a);
     std::ofstream csv;
-    if (a.has("csv")) csv.open(a.str("csv"));
+    if (a.has("csv")) {
+        makeParentDir(a.str("csv"));
+        csv.open(a.str("csv"));
+        if (!csv) {
+            std::cerr << "could not write " << a.str("csv") << "\n";
+            return 1;
+        }
+    }
     std::cout << statsCsvHeader() << "\n";
     if (csv) csv << statsCsvHeader() << "\n";
     for (size_t n : sizes) {
         sp.numReads = n;
         sp.genomeLen = (size_t)((double)n * sp.readLenMean / sp.coverage);
+        require(sp.genomeLen >= 500, "bench size too small: reads * read-len / cov must be at least 500");
         SimData d = simulate(sp);
         AssemblyResult r = assembleReads(d.reads, p, &d.ref, &d.truth);
         const std::string row = statsCsvRow(r.stats);

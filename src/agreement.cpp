@@ -297,6 +297,7 @@ size_t variantPass(const std::vector<std::string>& contigs, const std::vector<Re
                             last.cpos + (int64_t)last.ref.size() == v.cpos) {
                             last.ref += v.ref;
                             last.support = std::min(last.support, v.support);
+                            last.freq = (double)last.support / last.depth;
                             continue;
                         }
                     }

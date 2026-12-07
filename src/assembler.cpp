@@ -146,7 +146,7 @@ AssemblyResult assembleReads(std::vector<Read>& reads, const Params& p, const st
     st.ambiguousJunctions = g.ambiguousJunctions();
     st.tGraph = stage.lap();
 
-    // ---- 5. layout: follow mutual-best chains
+    // ---- 5. layout: follow the chosen links
     std::vector<std::string> contigSeqs;
     {
         std::vector<uint8_t> visited(n, 0);
@@ -262,7 +262,7 @@ AssemblyResult assembleReads(std::vector<Read>& reads, const Params& p, const st
     }
     if (truth) {
         st.hasTruth = true;
-        const EvalResult ev = evaluateVariants(res.variants, *truth);
+        const EvalResult ev = evaluateVariants(res.variants, *truth, 5, ref);
         st.truthVariants = ev.truth;
         st.detectedVariants = ev.detected;
         st.tp = ev.tp;

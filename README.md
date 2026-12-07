@@ -59,10 +59,10 @@ Single run on a Windows laptop, all hardware threads (`out/bench.csv`):
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 1,000 | 5 kb | 29,711 | 499,500 | 1 | 99.24 % | 4 / 4 | 0 | 0.05 s | 8 MB |
 | 5,000 | 25 kb | 135,548 | 12.5 M | 1 | 99.89 % | 23 / 23 | 0 | 0.17 s | 15 MB |
-| 20,000 | 100 kb | 519,412 | 200 M | 1 | 99.87 % | 98 / 99 | 2 | 0.66 s | 39 MB |
+| 20,000 | 100 kb | 519,412 | 200 M | 1 | 99.87 % | 99 / 99 | 0 | 0.66 s | 39 MB |
 | 100,000 | 500 kb | 2.6 M | 5.0 G | 2 | 99.87 % | 482 / 482 | 0 | 3.6 s | 165 MB |
-| 300,000 | 1.5 Mb | 7.9 M | 45 G | 3 | 99.88 % | 1422 / 1428 | 14 | 11.6 s | 478 MB |
-| 500,000 | 2.5 Mb | 13.0 M | 125 G | 8 | 99.87 % | 2364 / 2370 | 16 | 20.2 s | 797 MB |
+| 300,000 | 1.5 Mb | 7.9 M | 45 G | 3 | 99.88 % | 1423 / 1428 | 12 | 11.6 s | 478 MB |
+| 500,000 | 2.5 Mb | 13.0 M | 125 G | 8 | 99.87 % | 2366 / 2370 | 12 | 20.2 s | 797 MB |
 
 Candidate comparisons grow linearly (~26 per read) while all-pairs grows quadratically (0.01 % at 500k reads);
 time and memory grow roughly linearly. Remaining identity loss is mostly the planted variants themselves

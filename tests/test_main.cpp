@@ -94,6 +94,55 @@ static void testAlignToContig() {
     CHECK(start == 5 && cost == 1);
 }
 
+// Applying the reported variants to the reference must give back the contig exactly.
+static void testReportedIndelsRebuildContig() {
+    Rng rng(21);
+    int wrong = 0;
+    for (int trial = 0; trial < 2000; trial++) {
+        std::string ref;
+        for (int i = 0; i < 200; i++) ref += baseChar((int)rng.below(4));
+        std::string contig = ref;
+        const size_t pos = 80 + rng.below(40), len = 1 + rng.below(4);
+        std::string ins;
+        for (size_t i = 0; i < len; i++) ins += baseChar((int)rng.below(4));
+        const int shape = trial % 4;
+        if (shape == 0) {
+            contig.insert(pos, ins);
+        } else if (shape == 1) {
+            contig.erase(pos, len);
+        } else if (shape == 2) {  // two close insertions
+            contig.insert(pos + 1 + rng.below(2), "G");
+            contig.insert(pos, ins);
+        } else {  // two close deletions
+            contig.erase(pos + len + 1 + rng.below(2), 1);
+            contig.erase(pos, len);
+        }
+        const ContigAlignment a = ReferenceIndex(ref).align(contig);
+        std::string rebuilt = ref;
+        for (auto v = a.variants.rbegin(); v != a.variants.rend(); ++v)
+            rebuilt.replace((size_t)v->pos, v->ref.size(), v->alt);
+        wrong += rebuilt != contig;
+    }
+    if (wrong) std::cerr << wrong << " of 2000 variant reports do not rebuild the contig\n";
+    CHECK(wrong == 0);
+}
+
+static void testGraderComparesIndelContent() {
+    const std::string ref = "ACGTTACGGA";
+    auto ins = [](int64_t pos, const std::string& alt) {
+        Variant v;
+        v.type = "INS";
+        v.pos = pos;
+        v.alt = alt;
+        return v;
+    };
+    const std::vector<Variant> truth = {ins(4, "CTC")};
+    CHECK(evaluateVariants({ins(4, "CTC")}, truth, 5, &ref).tp == 1);
+    CHECK(evaluateVariants({ins(3, "TCC")}, truth, 5, &ref).tp == 0);  // same length, different DNA
+    // same DNA, written one base later
+    CHECK(evaluateVariants({ins(5, "CAT")}, {ins(4, "TCA")}, 5, &ref).tp == 1);
+}
+
 static void testEndToEnd() {
     SimParams sp;
     sp.genomeLen = 30000;
@@ -121,6 +170,8 @@ int main() {
     testOverlap();
     testIndexFindsOverlap();
     testAlignToContig();
+    testReportedIndelsRebuildContig();
+    testGraderComparesIndelContent();
     testEndToEnd();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

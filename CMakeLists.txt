@@ -12,7 +12,11 @@ add_library(dnacore STATIC
   src/agreement.cpp src/assembler.cpp src/graph.cpp src/kmer_indeks.cpp
   src/mutations.cpp src/overlap.cpp src/simulator.cpp src/stats.cpp)
 target_include_directories(dnacore PUBLIC include)
-target_compile_options(dnacore PRIVATE -Wall -Wextra)
+if(MSVC)
+  target_compile_options(dnacore PRIVATE /W3)
+else()
+  target_compile_options(dnacore PRIVATE -Wall -Wextra)
+endif()
 find_package(Threads REQUIRED)
 target_link_libraries(dnacore PUBLIC Threads::Threads)
 if(WIN32)

@@ -53,7 +53,19 @@ bool writeVariantsReport(const std::string& path, const std::vector<Variant>& v)
 }
 
 // -------------------------------------------------------------- evaluation
-EvalResult evaluateVariants(const std::vector<Variant>& detected, const std::vector<Variant>& truth, int indelTol) {
+// True if applying either indel to the reference gives the same sequence.
+static bool sameEdit(const Variant& a, const Variant& b, const std::string& ref) {
+    const size_t aPos = (size_t)a.pos, bPos = (size_t)b.pos;
+    const size_t lo = std::min(aPos, bPos), hi = std::max(aPos + a.ref.size(), bPos + b.ref.size());
+    if (hi > ref.size()) return false;
+    auto apply = [&](const Variant& v, size_t pos) {
+        return ref.substr(lo, pos - lo) + v.alt + ref.substr(pos + v.ref.size(), hi - pos - v.ref.size());
+    };
+    return apply(a, aPos) == apply(b, bPos);
+}
+
+EvalResult evaluateVariants(const std::vector<Variant>& detected, const std::vector<Variant>& truth, int indelTol,
+                            const std::string* ref) {
     EvalResult r;
     r.truth = truth.size();
     r.detected = detected.size();
@@ -72,6 +84,7 @@ EvalResult evaluateVariants(const std::vector<Variant>& detected, const std::vec
                 const Variant& t = truth[*it];
                 if (t.type != d.type) continue;
                 const bool same = d.type == "SNP"   ? t.alt == d.alt
+                                  : ref             ? sameEdit(d, t, *ref)
                                   : d.type == "INS" ? t.alt.size() == d.alt.size()
                                                     : t.ref.size() == d.ref.size();
                 if (!same) continue;
@@ -144,6 +157,43 @@ bool globalAlign(const char* a, size_t m, const char* b, size_t n, std::vector<c
         }
     }
     std::reverse(ops.begin(), ops.end());
+    return true;
+}
+
+// The aligner can split one indel into two around a few matching bases. Merges `b` into `a`
+// only if a single indel yields exactly the same sequence; otherwise returns false.
+bool mergeSplitIndel(Variant& a, const Variant& b, const std::string& ref) {
+    if (a.type != b.type || a.type == "SNP") return false;
+    const bool ins = a.type == "INS";
+    const int64_t gap = b.pos - a.pos - (int64_t)a.ref.size();            // matching bases between them
+    const int64_t contigGap = b.cpos - a.cpos - (int64_t)a.alt.size();
+    if (gap < 0 || gap > 2 || gap != contigGap) return false;
+    const std::string matched = ref.substr((size_t)(a.pos + (int64_t)a.ref.size()), (size_t)gap);
+
+    if (ins) {
+        const std::string joined = a.alt + matched + b.alt;
+        const size_t len = a.alt.size() + b.alt.size();
+        if (joined.compare(len, std::string::npos, matched) == 0) {  // insertion before the matched bases
+            a.alt = joined.substr(0, len);
+        } else if (joined.compare(0, (size_t)gap, matched) == 0) {  // insertion after them
+            a.alt = joined.substr((size_t)gap);
+            a.pos += gap;
+            a.cpos += gap;
+        } else {
+            return false;
+        }
+    } else {
+        const size_t len = a.ref.size() + b.ref.size();
+        if (ref.compare((size_t)a.pos + len, (size_t)gap, matched) == 0) {  // delete first, keep the tail
+            a.ref = ref.substr((size_t)a.pos, len);
+        } else if (ref.compare((size_t)a.pos, (size_t)gap, matched) == 0) {  // keep the head, delete after
+            a.pos += gap;
+            a.cpos += gap;
+            a.ref = ref.substr((size_t)a.pos, len);
+        } else {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -275,15 +325,7 @@ ContigAlignment ReferenceIndex::align(const std::string& contig) const {
                     r += len;
                 }
                 res.editDistance += len;
-                // An indel split by a single matching base is one event (equivalent alignment).
-                Variant* last = res.variants.empty() ? nullptr : &res.variants.back();
-                if (last && last->type == v.type && v.pos - last->pos <= (v.type == "DEL" ? (int64_t)last->ref.size() + 2 : 2) &&
-                    v.cpos - last->cpos <= (v.type == "INS" ? (int64_t)last->alt.size() + 2 : 2)) {
-                    last->ref += v.ref;
-                    last->alt += v.alt;
-                } else {
-                    res.variants.push_back(v);
-                }
+                if (res.variants.empty() || !mergeSplitIndel(res.variants.back(), v, ref_)) res.variants.push_back(v);
                 i = j;
             }
         }

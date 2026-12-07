@@ -24,7 +24,7 @@ public:
     // Myers transitive edge reduction; returns number of edges removed.
     size_t reduceTransitive(int fuzz);
 
-    // Keeps only mutual-best edges; fills next(). Counts ambiguous junctions.
+    // Greedily picks edges by score (one successor and predecessor per node); fills next(). Counts ambiguous junctions.
     void selectBestOverlaps(double ambiguity);
 
     size_t numNodes() const { return offsets_.empty() ? 0 : offsets_.size() - 1; }

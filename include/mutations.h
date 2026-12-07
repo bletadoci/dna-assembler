@@ -32,9 +32,10 @@ struct EvalResult {
     size_t truth = 0, detected = 0, tp = 0, fp = 0, fn = 0;
 };
 // A detected variant matches a truth variant of the same type; SNPs need the
-// same position and alt, indels may be off by `indelTol` (alignment ambiguity).
+// same position and alt. Indels may be off by `indelTol` (alignment ambiguity): with `ref`
+// both must yield the same sequence, without it only the lengths are compared.
 EvalResult evaluateVariants(const std::vector<Variant>& detected, const std::vector<Variant>& truth,
-                            int indelTol = 5);
+                            int indelTol = 5, const std::string* ref = nullptr);
 
 struct ContigAlignment {
     bool ok = false;
