@@ -2,7 +2,7 @@
 
 Reconstructs an unknown genome from short, unordered, noisy reads (substitutions, indels,
 duplicates, reverse-complement reads, uneven coverage, optional Phred qualities), reports
-variants, and prints statistics. No O(n²) read comparison anywhere.
+variants, and prints statistics. Reads are only compared when they share seeds, never all against all.
 
 ## Build and run
 
@@ -24,13 +24,13 @@ for voting) or one sequence per line. A cut-off or malformed FASTQ file is rejec
 
 Main options: `-k` (k-mer, 8..31, default 16), `-w` (minimizer window, 6), `--min-overlap` (50),
 `--err` (max edit rate inside an overlap; chosen automatically between 0.10 and 0.15 when not given), `--min-hits` (2), `--rounds` (consensus rounds, 2),
-`--min-support` / `--min-frac` (variant allele thresholds, 4 reads / 20 %), `--max-occ` (100), `--threads`.
+`--min-support` / `--min-frac` (variant allele thresholds, 4 reads / 20 %), `--max-occ` (repeat limit; chosen automatically, at least 100, when not given), `--threads`.
 
 ## Algorithm
 
 | Stage | File | What it does |
 |---|---|---|
-| a. Indexing / candidates | `kmer_indeks` | Canonical minimizers (k, w) in a flat sorted array. A read looks up its minimizers, clusters hits per (read, strand, diagonal) and keeps pairs with ≥ `min-hits` consistent seeds. k-mers occurring > `max-occ` times (repeats) are ignored. Both strands handled by canonical k-mers. |
+| a. Indexing / candidates | `kmer_indeks` | Canonical minimizers (k, w) in a flat sorted array. A read looks up its minimizers, clusters hits per (read, strand, diagonal) and keeps pairs with ≥ `min-hits` consistent seeds. k-mers occurring > `max-occ` times (repeats) are ignored; the limit rises with coverage. Both strands handled by canonical k-mers. |
 | b. Approximate overlap | `overlap` | Banded edit distance (band ≤ 32, early abort at `err`·length) over the region implied by the seed diagonal. Classifies dovetail / containment; rejects poor overlaps. |
 | c. Overlap graph | `graph` | Nodes = read orientations, weighted directed edges (score = overlap length × identity), CSR storage. Contained reads and duplicates removed; Myers transitive reduction. |
 | d. Reconstruction | `graph`, `assembler` | Greedy best-overlap edge selection (highest score first, each node one successor/predecessor, union-find forbids cycles/repeat reuse), chains become contigs. Ambiguous junctions (second-best edge ≥ 90 % of best) are counted as repeat indicators. |
@@ -68,8 +68,9 @@ No wrong joins at any size.
 | 300,000 | 1.5 Mb | 7.9 M | 45 G | 3 | 99.88 % | 1423 / 1428 | 12 | 64 s | 483 MB |
 | 500,000 | 2.5 Mb | 13.0 M | 125 G | 7 | 99.87 % | 2366 / 2370 | 10 | 110 s | 797 MB |
 
-Candidate comparisons grow linearly (~26 per read) while all-pairs grows quadratically (0.01 % at 500k reads);
-time and memory grow roughly linearly. Remaining identity loss is mostly the planted variants themselves
+At fixed coverage, candidate comparisons grow linearly (~26 per read) while all-pairs grows quadratically (0.01 % at
+500k reads); time and memory grow roughly linearly. When only the coverage grows, on the same genome, comparisons and
+time grow quadratically (100 kb: 4 s at 30×, about 300 s at 240×). Remaining identity loss is mostly the planted variants themselves
 (the reconstruction should differ from the reference there). With a 30 % subpopulation (`--het-frac 0.3`, 100 kb)
 129 of 141 variants were found, 7 false positives.
 

@@ -42,6 +42,8 @@ public:
 
     size_t numSeeds() const { return seeds_.size(); }
 
+    size_t typicalOccurrence() const;
+
 private:
     vector<Seed> seeds_;
     vector<uint32_t> lens_;

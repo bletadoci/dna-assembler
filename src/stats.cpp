@@ -38,6 +38,7 @@ void printStats(ostream& os, const Stats& s) {
     os << "candidate comparisons:     " << s.candidatePairs << " (naive all-pairs: " << s.naivePairs << ", "
        << setprecision(4) << pct(s.candidatePairs, s.naivePairs) << "%)\n"
        << setprecision(3);
+    os << "k-mer repeat limit:        " << s.repeatLimit << "\n";
     os << "allowed overlap error:     " << s.overlapErrorLimit << "\n";
     os << "overlaps identified:       " << s.overlapsAccepted << "\n";
     os << "avg overlap identity:      " << s.avgOverlapIdentity << "\n";

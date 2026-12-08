@@ -299,6 +299,19 @@ static void testInvertedRepeatIsNotAWrongJoin() {
     CHECK(a.variants.empty() && a.editDistance == 0);
 }
 
+static void testHighCoverageStaysWhole() {
+    SimParams sp;
+    sp.genomeLen = 5000;
+    sp.coverage = 300;
+    sp.seed = 9;
+    SimData d = simulate(sp);
+    const AssemblyResult r = assembleReads(d.reads, Params(), &d.ref, &d.truth);
+    CHECK(r.stats.repeatLimit > Params().maxOcc);
+    CHECK(r.stats.contigs == 1);
+    CHECK(r.stats.identity > 0.99);
+    CHECK(r.stats.fp <= 2);
+}
+
 static void testEndToEnd() {
     SimParams sp;
     sp.genomeLen = 30000;
@@ -337,6 +350,7 @@ int main() {
     testSameResultForAnyThreadCount();
     testLargeDeletionIsReportedAsAMutation();
     testInvertedRepeatIsNotAWrongJoin();
+    testHighCoverageStaysWhole();
     testEndToEnd();
     if (failures) {
         cerr << failures << " check(s) failed\n";

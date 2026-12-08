@@ -76,6 +76,24 @@ void KmerIndex::build(size_t n, const function<const string&(size_t)>& get, cons
     });
 }
 
+size_t KmerIndex::typicalOccurrence() const {
+    vector<size_t> runs;
+    size_t shared = 0;
+    for (size_t i = 0, j = 0; i < seeds_.size(); i = j) {
+        while (j < seeds_.size() && seeds_[j].h == seeds_[i].h) j++;
+        if (j - i < 2) continue;
+        runs.push_back(j - i);
+        shared += j - i;
+    }
+    sort(runs.begin(), runs.end());
+    size_t seen = 0;
+    for (const size_t run : runs) {
+        seen += run;
+        if (seen * 2 >= shared) return run;
+    }
+    return 0;
+}
+
 void KmerIndex::query(const string& q, int64_t minTarget, const Params& p, vector<Hit>& out,
                       vector<Minimizer>& mz) const {
     out.clear();
@@ -90,8 +108,8 @@ void KmerIndex::query(const string& q, int64_t minTarget, const Params& p, vecto
     for (const auto& m : mz) {
         auto lo = lower_bound(seeds_.begin(), seeds_.end(), m.h,
                                    [](const Seed& s, uint64_t h) { return s.h < h; });
-        auto hi = lo;
-        while (hi != seeds_.end() && hi->h == m.h) ++hi;
+        const auto hi = upper_bound(lo, seeds_.end(), m.h,
+                                    [](uint64_t h, const Seed& s) { return h < s.h; });
         if ((int)(hi - lo) > p.maxOcc) continue;
         for (auto it = lo; it != hi; ++it) {
             if ((int64_t)it->target <= minTarget) continue;

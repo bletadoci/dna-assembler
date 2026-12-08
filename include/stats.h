@@ -23,6 +23,7 @@ struct Stats {
     double avgOverlapIdentity = 0;
     double avgOverlapLength = 0;
     double overlapErrorLimit = 0;
+    int repeatLimit = 0;
     size_t edgesBefore = 0, edgesAfter = 0, links = 0, ambiguousJunctions = 0;
     size_t contigs = 0;
     size_t reconstructionLength = 0;

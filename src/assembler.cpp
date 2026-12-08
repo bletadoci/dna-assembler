@@ -91,7 +91,10 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
     st.tIndex = stage.lap();
 
     Params overlapParams = p;
-    if (p.adaptErr) overlapParams.maxErr = overlapErrorLimit(U, index, p);
+    if (p.adaptOcc)
+        overlapParams.maxOcc = max(p.maxOcc, (int)(p.adaptOccFactor * index.typicalOccurrence()));
+    st.repeatLimit = overlapParams.maxOcc;
+    if (p.adaptErr) overlapParams.maxErr = overlapErrorLimit(U, index, overlapParams);
     st.overlapErrorLimit = overlapParams.maxErr;
 
     const int threads = resolveThreads(p.threads);
@@ -106,7 +109,7 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
         size_t cand = 0, acc = 0;
         for (size_t i = b; i < e; i++) {
             const string& A = U[i].seq;
-            index.query(A, (int64_t)i, p, hits, mz);
+            index.query(A, (int64_t)i, overlapParams, hits, mz);
             for (const Hit& h : hits) {
                 cand++;
                 const string& B = U[h.target].seq;

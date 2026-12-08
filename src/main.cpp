@@ -70,6 +70,7 @@ Params paramsFrom(const Args& a) {
     p.adaptErr = !a.has("err");
     p.minHits = (int)a.num("min-hits", p.minHits);
     p.maxOcc = (int)a.num("max-occ", p.maxOcc);
+    p.adaptOcc = !a.has("max-occ");
     p.threads = (int)a.num("threads", p.threads);
     p.polishRounds = (int)a.num("rounds", p.polishRounds);
     p.minVarSupport = (int)a.num("min-support", p.minVarSupport);
@@ -123,7 +124,7 @@ void usage() {
                  "                  [--repeats 2 --repeat-len 120] [--dup 0.02] [--even] [--no-qual] [--seed 1]\n"
                  "  dnaasm assemble --reads reads.fq [--ref ref.fa] [--truth truth.tsv] --out out/run\n"
                  "                  [-k 16] [-w 6] [--min-overlap 50] [--err auto] [--min-hits 2] [--threads T]\n"
-                 "                  [--rounds 2] [--min-support 4] [--min-frac 0.2] [--min-contig 150] [--max-occ 100]\n"
+                 "                  [--rounds 2] [--min-support 4] [--min-frac 0.2] [--min-contig 150] [--max-occ auto]\n"
                  "                  (--truth needs --ref)\n"
                  "  dnaasm bench    [--sizes 1000,5000,20000,100000] [--cov 30] [--read-len 150] [--csv bench.csv]\n";
 }

@@ -32,6 +32,8 @@ struct Params {
     double adaptErrLimit = 0.15;
     int minHits = 2;
     int maxOcc = 100;
+    bool adaptOcc = true;
+    int adaptOccFactor = 4;
     int clusterGap = 8;
     int fuzz = 10;
     double ambiguity = 0.90;
