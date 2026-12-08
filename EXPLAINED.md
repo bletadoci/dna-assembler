@@ -13,7 +13,7 @@ This guide assumes you know nothing about DNA or about this code. Read it top to
 7. [Output files](#7-output-files)
 8. [The simulator, benchmark and tests](#8-the-simulator-benchmark-and-tests)
 9. [Settings you can change](#9-settings-you-can-change)
-10. [Limits and known issues](#10-limits-and-known-issues)
+10. [Limits and fixed bugs](#10-limits-and-fixed-bugs)
 11. [Glossary](#11-glossary)
 
 ---
@@ -94,7 +94,9 @@ dna-assembler/
 ├── README.md           Short usage guide and benchmark results
 ├── DOCUMENTATION.md    Detailed technical documentation
 ├── EXPLAINED.md        This file
-├── BoniListat.txt      Empty, unused
+├── EXAMPLE.md          A tiny worked example, start to finish
+├── examples/           The data for that example
+├── CHAT.md             Saved questions and answers
 ├── .gitignore          Files git should not save
 └── .gitattributes      Git line-ending setting
 ```
@@ -115,6 +117,7 @@ dna-assembler/
 | `include/utils.h` | Settings, file reading and writing, timers, threads | The toolbox |
 
 Each `src/x.cpp` has a matching `include/x.h` (except `main.cpp`; `utils.h` has no `.cpp`).
+The code has no comments; this guide and `DOCUMENTATION.md` explain it.
 
 ### How they connect
 
@@ -166,7 +169,7 @@ Reading that command:
 | `assemble` | What to do (the others are `simulate` and `bench`) |
 | `--reads ...` | The input reads. **Required** |
 | `--ref ...` | The known genome, used only to grade the result. Optional |
-| `--truth ...` | The list of variants that should be found, used only to grade. Optional |
+| `--truth ...` | The list of variants that should be found, used only to grade. Optional, needs `--ref` |
 | `--out out/sample` | Start of the output file names |
 
 ---
@@ -203,7 +206,8 @@ The program uses Q as the strength of each letter's vote during error correction
 
 The program also accepts **FASTA** (a `>name` line followed by the sequence, no quality) or a plain
 file with one sequence per line. Any letter other than A, C, G, T is turned into `A` with the lowest
-quality.
+quality. Spaces at the end of a line are ignored. A FASTQ file that is cut off or missing its `+` line
+is rejected with a message.
 
 ### 5.2 `data/sample.ref.fa`: the reference genome
 
@@ -327,7 +331,7 @@ A:  ===========               A:  ===============
 B:        ===========         B:      ======
 ```
 
-*Sample: 43,917 comparisons instead of 1,279,200 (3.4%). 35,873 overlaps accepted. 1,174 reads are
+*Sample: 43,917 comparisons instead of 1,279,200 (3.4%). 35,873 overlaps accepted. 1,186 reads are
 contained inside other reads.*
 
 ### Step 4: Build the overlap graph (`graph.cpp`)
@@ -362,7 +366,7 @@ only if:
 If the second-best choice at a node is at least 90% as good as the best, it is counted as an
 **ambiguous junction**, often a sign of a repeated region.
 
-*Sample: 5,076 edges reduced to 820, then 400 chosen. 12 ambiguous junctions.*
+*Sample: 4,746 edges reduced to 784, then 388 chosen. No ambiguous junctions.*
 
 ### Step 5: Walk the chains into contigs (`assembler.cpp`)
 
@@ -376,7 +380,7 @@ ACGTTAGCCA
 
 Chains with fewer than 3 reads are thrown away. This first draft still contains typos.
 
-*Sample: 401 reads in one chain, giving 1 contig.*
+*Sample: 389 reads in one chain, giving 1 contig.*
 
 ### Step 6: Error correction (`agreement.cpp`)
 
@@ -415,14 +419,16 @@ This finds variants that **most** reads carry, since they won the vote and are i
 position, if a letter *different* from the contig is supported by **at least 4 reads and at least 20%
 of the reads there**, report it.
 
-This finds variants that only **some** copies carry. Random errors rarely pass this limit.
+This finds variants that only **some** copies carry. Random errors rarely pass this limit. Extra
+letters (insertions) in the first or last 12 positions of a contig are not reported this way, because
+reads sticking out past the end look like insertions.
 
 ### Step 8: Grade and report (`stats.cpp`)
 
 If `--truth` was given, the found variants are compared with the answer key. SNPs must match position
 and letter exactly. Insertions and deletions may be written up to 5 positions apart, but they must
-produce **exactly the same DNA**. (Without `--ref` that cannot be checked, so only the type and length
-are compared.)
+produce **exactly the same DNA**. Grading needs `--ref`, because without it the found variants have no
+position in the reference.
 
 ---
 
@@ -480,17 +486,17 @@ The same text that is printed on screen.
 |---|---|---|
 | reads total | 1600 | Reads in the input |
 | duplicates removed | 25 | Exact copies |
-| contained reads | 1174 | Reads that sit fully inside another |
-| reads placed in layout | 401 | Reads used to build the draft |
+| contained reads | 1186 | Reads that sit fully inside another |
+| reads placed in layout | 389 | Reads used to build the draft |
 | reads incorporated | 100% | Reads that fit the final result |
 | indexed seeds | 59701 | Minimizers stored |
 | candidate comparisons | 43917 | Pairs actually checked (3.4% of all pairs) |
 | overlaps identified | 35873 | Pairs that really overlap |
 | avg overlap identity | 0.976 | Overlapping parts agree 97.6% |
 | avg overlap length | 100.988 | In letters |
-| edges (before/after TR) | 5076 / 820 | Graph arrows before and after removing shortcuts |
-| links chosen | 400 | Arrows chosen for the path |
-| ambiguous junctions | 12 | Places with two similarly good choices |
+| edges (before/after TR) | 4746 / 784 | Graph arrows before and after removing shortcuts |
+| links chosen | 388 | Arrows chosen for the path |
+| ambiguous junctions | 0 | Places with two similarly good choices |
 | contigs | 1 | Pieces in the result. Fewer is better |
 | reconstruction length | 7985 | Total letters rebuilt |
 | largest contig / N50 | 7985 / 7985 | **N50**: half of all letters are in contigs at least this long |
@@ -546,8 +552,8 @@ Simulates and assembles several dataset sizes and writes one line of statistics 
 ### `dnatests`: check the code
 
 Checks reverse complement, edit distance, minimizers, overlap detection, the index, read alignment,
-that reported insertions and deletions are correct, that the grading compares their letters,
-and one full run on a 30,000-letter genome. `all tests passed` means everything is fine.
+that reported insertions and deletions are correct (also near contig ends), that the grading compares
+their letters, that damaged input files are rejected, and one full run on a 30,000-letter genome. `all tests passed` means everything is fine.
 
 ---
 
@@ -576,6 +582,9 @@ For noisy data (about 4% errors), `README.md` recommends `-k 11 -w 4 --err 0.15`
 ## 10. Limits and fixed bugs
 
 ### Limits
+
+A **limit** is not a bug and not a build error. The program compiles and works as designed, but there
+are things it cannot do with the data it is given.
 
 - **Long repeats** (longer than a read) cannot be resolved, so the result breaks into several contigs
   or may join the wrong pieces.
@@ -620,6 +629,37 @@ with `support / depth`. *Fix:* it is recalculated when the letters are combined.
 
 **7. Misleading wording.** The report said "mutual-best links", but the program picks links greedily
 (step 4). The line now says "links chosen".
+
+**8. False variants near the ends of a contig** (`src/mutations.cpp`). One missing or extra letter
+close to an end was reported together with a second change that did not exist. In a test with 2,000
+such cases the old code got all of them wrong. *Fix:* the outer end of the reference is no longer
+forced to line up with the end of the contig. A change of 2 or 3 letters near an end can still be
+written as several 1-letter changes, never needing more edits than the truth.
+
+**9. False insertions from reads sticking out past a contig end** (`src/agreement.cpp`). *Fix:*
+minority insertions in the first or last 12 positions are no longer reported. A real one there is
+now missed.
+
+**10. One deletion reported as two** (`src/agreement.cpp`) when a single-letter variant sat on the
+same spot. *Fix:* the deletion is joined even with another variant in between.
+
+**11. A contained read was treated as a normal overlap** (`src/overlap.cpp`) when both reads started
+at the same letter. *Fix:* it is now marked contained. In the sample the contig and variants are the
+same, and false "ambiguous junctions" drop from 12 to 0.
+
+**12. Input files were misread** (`include/utils.h`). A byte-order mark (added by some Windows
+editors) broke the first record, a space at the end of a line became an extra `A`, and a cut-off
+FASTQ file was accepted with reads silently dropped. *Fix:* the first two are ignored, and a damaged
+file is rejected with a message.
+
+**13. `--truth` without `--ref` scored every variant as wrong** (`src/main.cpp`). *Fix:* the program
+now says that `--ref` is needed.
+
+**14. More bad settings** (`src/main.cpp`). `simulate --del 1` ran forever, and text in place of a
+number was silently read as 0. *Fix:* both are rejected with a message.
+
+Effect of 8 to 14 on the benchmark: results are unchanged up to 300,000 reads. At 500,000 reads,
+contigs went from 8 to 7 and false alarms from 12 to 10.
 
 ### Why the limits above are not "fixed"
 

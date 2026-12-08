@@ -8,15 +8,17 @@
 
 #include "kmer_indeks.h"
 
+using namespace std;
+
 namespace dna {
 
-bool alignToContig(const std::string& q, const std::string& C, int x, int W, int maxCost,
-                   std::vector<char>& ops, int& startCol, int& cost) {
+bool alignToContig(const string& q, const string& C, int x, int W, int maxCost,
+                   vector<char>& ops, int& startCol, int& cost) {
     const int L = (int)q.size(), lc = (int)C.size();
     const int width = 2 * W + 1;
     const int INF = 1 << 28;
-    thread_local std::vector<uint8_t> dir;
-    thread_local std::vector<int> prev, cur;
+    thread_local vector<uint8_t> dir;
+    thread_local vector<int> prev, cur;
     dir.assign((size_t)(L + 1) * width, 0);
     prev.assign(width + 1, INF);
     cur.assign(width + 1, INF);
@@ -46,7 +48,7 @@ bool alignToContig(const std::string& q, const std::string& C, int x, int W, int
             if (best < rowMin) rowMin = best;
         }
         if (rowMin > maxCost) return false;
-        std::swap(prev, cur);
+        swap(prev, cur);
     }
     int bestK = -1, bestCost = INF;
     for (int k = 0; k < width; k++)
@@ -73,7 +75,7 @@ bool alignToContig(const std::string& q, const std::string& C, int x, int W, int
         }
     }
     startCol = x - W + k;
-    std::reverse(ops.begin(), ops.end());
+    reverse(ops.begin(), ops.end());
     return true;
 }
 
@@ -81,17 +83,17 @@ namespace {
 
 struct Pileup {
     size_t len = 0;
-    std::unique_ptr<std::atomic<uint32_t>[]> cnt, wt;  // [col*5 + symbol], symbol 4 = deletion
+    unique_ptr<atomic<uint32_t>[]> cnt, wt;
     void init(size_t n) {
         len = n;
-        cnt.reset(new std::atomic<uint32_t>[n * 5]());
-        wt.reset(new std::atomic<uint32_t>[n * 5]());
+        cnt.reset(new atomic<uint32_t>[n * 5]());
+        wt.reset(new atomic<uint32_t>[n * 5]());
     }
 };
 
 struct InsKey {
     uint32_t contig, col;
-    std::string seq;
+    string seq;
     bool operator<(const InsKey& o) const {
         if (contig != o.contig) return contig < o.contig;
         if (col != o.col) return col < o.col;
@@ -100,21 +102,21 @@ struct InsKey {
 };
 
 struct Piles {
-    std::vector<Pileup> contigs;
-    std::mutex insMutex;
-    std::map<InsKey, std::pair<uint32_t, uint32_t>> ins;  // (count, weight)
+    vector<Pileup> contigs;
+    mutex insMutex;
+    map<InsKey, pair<uint32_t, uint32_t>> ins;
 };
 
-void applyAlignment(Piles& piles, uint32_t ci, const std::vector<char>& ops, const std::string& q,
-                    const std::string& qual, int startCol) {
+void applyAlignment(Piles& piles, uint32_t ci, const vector<char>& ops, const string& q,
+                    const string& qual, int startCol) {
     Pileup& pu = piles.contigs[ci];
     int i = 0, c = startCol;
-    std::string insSeq;
+    string insSeq;
     uint32_t insW = 0;
     auto flushIns = [&]() {
         if (insSeq.empty()) return;
         if (c > 0) {
-            std::lock_guard<std::mutex> lk(piles.insMutex);
+            lock_guard<mutex> lk(piles.insMutex);
             auto& e = piles.ins[{ci, (uint32_t)(c - 1), insSeq}];
             e.first++;
             e.second += insW / (uint32_t)insSeq.size();
@@ -132,35 +134,34 @@ void applyAlignment(Piles& piles, uint32_t ci, const std::vector<char>& ops, con
         flushIns();
         if (op == 'M') {
             const int b = baseCode(q[i]);
-            pu.cnt[(size_t)c * 5 + b].fetch_add(1, std::memory_order_relaxed);
-            pu.wt[(size_t)c * 5 + b].fetch_add(baseWeight(qual, i), std::memory_order_relaxed);
+            pu.cnt[(size_t)c * 5 + b].fetch_add(1, memory_order_relaxed);
+            pu.wt[(size_t)c * 5 + b].fetch_add(baseWeight(qual, i), memory_order_relaxed);
             i++;
             c++;
-        } else {  // 'D'
-            pu.cnt[(size_t)c * 5 + 4].fetch_add(1, std::memory_order_relaxed);
-            pu.wt[(size_t)c * 5 + 4].fetch_add(baseWeight(qual, i > 0 ? i - 1 : 0), std::memory_order_relaxed);
+        } else {
+            pu.cnt[(size_t)c * 5 + 4].fetch_add(1, memory_order_relaxed);
+            pu.wt[(size_t)c * 5 + 4].fetch_add(baseWeight(qual, i > 0 ? i - 1 : 0), memory_order_relaxed);
             c++;
         }
     }
     flushIns();
 }
 
-// Maps every read and fills `piles`. mapped[i] = 1 when read i was placed.
-size_t mapAndPileup(const std::vector<std::string>& contigs, const std::vector<Read>& reads, const Params& p,
-                    Piles& piles, std::vector<uint8_t>& mapped) {
+size_t mapAndPileup(const vector<string>& contigs, const vector<Read>& reads, const Params& p,
+                    Piles& piles, vector<uint8_t>& mapped) {
     piles.contigs.resize(contigs.size());
     for (size_t i = 0; i < contigs.size(); i++) piles.contigs[i].init(contigs[i].size());
     mapped.assign(reads.size(), 0);
 
     KmerIndex index;
-    index.build(contigs.size(), [&](size_t i) -> const std::string& { return contigs[i]; }, p);
+    index.build(contigs.size(), [&](size_t i) -> const string& { return contigs[i]; }, p);
 
-    std::atomic<size_t> total{0};
+    atomic<size_t> total{0};
     parallelFor(reads.size(), p.threads, [&](size_t b, size_t e, int) {
-        std::vector<Hit> hits;
-        std::vector<Minimizer> mz;
-        std::vector<char> ops;
-        std::string rc, rcq;
+        vector<Hit> hits;
+        vector<Minimizer> mz;
+        vector<char> ops;
+        string rc, rcq;
         size_t local = 0;
         for (size_t r = b; r < e; r++) {
             const Read& rd = reads[r];
@@ -172,8 +173,8 @@ size_t mapAndPileup(const std::vector<std::string>& contigs, const std::vector<R
                 if (h.hits > best->hits) best = &h;
             const int L = (int)rd.seq.size();
             const int lc = (int)contigs[best->target].size();
-            const std::string* q = &rd.seq;
-            const std::string* qual = &rd.qual;
+            const string* q = &rd.seq;
+            const string* qual = &rd.qual;
             int x;
             if (best->rc) {
                 revcompInto(rd.seq, rc);
@@ -196,33 +197,33 @@ size_t mapAndPileup(const std::vector<std::string>& contigs, const std::vector<R
     return total.load();
 }
 
-}  // namespace
+}
 
-size_t polishRound(std::vector<std::string>& contigs, const std::vector<Read>& reads, const Params& p) {
+size_t polishRound(vector<string>& contigs, const vector<Read>& reads, const Params& p) {
     Piles piles;
-    std::vector<uint8_t> mapped;
+    vector<uint8_t> mapped;
     const size_t nMapped = mapAndPileup(contigs, reads, p, piles, mapped);
 
     auto insIt = piles.ins.begin();
     for (size_t ci = 0; ci < contigs.size(); ci++) {
-        const std::string& old = contigs[ci];
+        const string& old = contigs[ci];
         Pileup& pu = piles.contigs[ci];
-        std::string out;
+        string out;
         out.reserve(old.size() + 16);
-        std::vector<uint32_t> covOut;
+        vector<uint32_t> covOut;
         covOut.reserve(old.size() + 16);
         for (size_t c = 0; c < old.size(); c++) {
             uint32_t cov = 0;
-            for (int s = 0; s < 5; s++) cov += pu.cnt[c * 5 + s].load(std::memory_order_relaxed);
+            for (int s = 0; s < 5; s++) cov += pu.cnt[c * 5 + s].load(memory_order_relaxed);
             const int d = baseCode(old[c]);
             if (cov == 0) {
                 out += old[c];
                 covOut.push_back(0);
             } else {
                 int best = d;
-                uint32_t bw = pu.wt[c * 5 + d].load(std::memory_order_relaxed);
+                uint32_t bw = pu.wt[c * 5 + d].load(memory_order_relaxed);
                 for (int s = 0; s < 5; s++) {
-                    const uint32_t w = pu.wt[c * 5 + s].load(std::memory_order_relaxed);
+                    const uint32_t w = pu.wt[c * 5 + s].load(memory_order_relaxed);
                     if (w > bw) {
                         bw = w;
                         best = s;
@@ -233,9 +234,8 @@ size_t polishRound(std::vector<std::string>& contigs, const std::vector<Read>& r
                     covOut.push_back(cov);
                 }
             }
-            // insertions after this column
-            std::pair<uint32_t, uint32_t> bestIns{0, 0};
-            std::string bestSeq;
+            pair<uint32_t, uint32_t> bestIns{0, 0};
+            string bestSeq;
             while (insIt != piles.ins.end() && insIt->first.contig == ci && insIt->first.col <= c) {
                 if (insIt->first.col == c && insIt->second.first > bestIns.first) {
                     bestIns = insIt->second;
@@ -248,28 +248,28 @@ size_t polishRound(std::vector<std::string>& contigs, const std::vector<Read>& r
                 covOut.insert(covOut.end(), bestSeq.size(), cov);
             }
         }
-        // trim ends supported by fewer than 2 reads
         size_t lo = 0, hi = out.size();
         while (lo < hi && covOut[lo] < 2) lo++;
         while (hi > lo && covOut[hi - 1] < 2) hi--;
         if (hi > lo) out = out.substr(lo, hi - lo);
-        contigs[ci] = std::move(out);
+        contigs[ci] = move(out);
     }
     return nMapped;
 }
 
-size_t variantPass(const std::vector<std::string>& contigs, const std::vector<Read>& reads, const Params& p,
-                   std::vector<Variant>& variants, std::vector<uint8_t>& mapped) {
+size_t variantPass(const vector<string>& contigs, const vector<Read>& reads, const Params& p,
+                   vector<Variant>& variants, vector<uint8_t>& mapped) {
     Piles piles;
     const size_t nMapped = mapAndPileup(contigs, reads, p, piles, mapped);
     variants.clear();
     for (size_t ci = 0; ci < contigs.size(); ci++) {
         const Pileup& pu = piles.contigs[ci];
-        const std::string& seq = contigs[ci];
+        const string& seq = contigs[ci];
+        size_t lastDel = SIZE_MAX;
         for (size_t c = 0; c < seq.size(); c++) {
             uint32_t cnt[5], cov = 0;
             for (int s = 0; s < 5; s++) {
-                cnt[s] = pu.cnt[c * 5 + s].load(std::memory_order_relaxed);
+                cnt[s] = pu.cnt[c * 5 + s].load(memory_order_relaxed);
                 cov += cnt[s];
             }
             if (cov < (uint32_t)p.minVarSupport) continue;
@@ -285,22 +285,21 @@ size_t variantPass(const std::vector<std::string>& contigs, const std::vector<Re
                 v.freq = (double)cnt[s] / cov;
                 if (s < 4) {
                     v.type = "SNP";
-                    v.ref = std::string(1, seq[c]);
-                    v.alt = std::string(1, baseChar(s));
+                    v.ref = string(1, seq[c]);
+                    v.alt = string(1, baseChar(s));
                 } else {
                     v.type = "DEL";
-                    v.ref = std::string(1, seq[c]);
-                    // consecutive deleted columns form one multi-base deletion
-                    if (!variants.empty()) {
-                        Variant& last = variants.back();
-                        if (last.type == "DEL" && last.contig == v.contig &&
-                            last.cpos + (int64_t)last.ref.size() == v.cpos) {
+                    v.ref = string(1, seq[c]);
+                    if (lastDel != SIZE_MAX) {
+                        Variant& last = variants[lastDel];
+                        if (last.cpos + (int64_t)last.ref.size() == v.cpos) {
                             last.ref += v.ref;
-                            last.support = std::min(last.support, v.support);
+                            last.support = min(last.support, v.support);
                             last.freq = (double)last.support / last.depth;
                             continue;
                         }
                     }
+                    lastDel = variants.size();
                 }
                 variants.push_back(v);
             }
@@ -309,9 +308,11 @@ size_t variantPass(const std::vector<std::string>& contigs, const std::vector<Re
     for (const auto& kv : piles.ins) {
         const InsKey& key = kv.first;
         const uint32_t n = kv.second.first;
+        const size_t margin = (size_t)p.mapBand;
+        if ((size_t)key.col + 1 < margin || (size_t)key.col + margin >= contigs[key.contig].size()) continue;
         uint32_t cov = 0;
         for (int s = 0; s < 5; s++)
-            cov += piles.contigs[key.contig].cnt[(size_t)key.col * 5 + s].load(std::memory_order_relaxed);
+            cov += piles.contigs[key.contig].cnt[(size_t)key.col * 5 + s].load(memory_order_relaxed);
         if (n < (uint32_t)p.minVarSupport || n < p.minVarFrac * cov) continue;
         Variant v;
         v.type = "INS";
@@ -327,4 +328,4 @@ size_t variantPass(const std::vector<std::string>& contigs, const std::vector<Re
     return nMapped;
 }
 
-}  // namespace dna
+}

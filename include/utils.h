@@ -1,4 +1,3 @@
-﻿// Shared helpers: parameters, reads, FASTA/FASTQ I/O, RNG, timing, threads.
 #pragma once
 
 #include <algorithm>
@@ -6,11 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <fstream>
-#include <functional>
-#include <iostream>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -26,33 +21,32 @@
 
 namespace dna {
 
-// ---------------------------------------------------------------- parameters
+using namespace std;
+
 struct Params {
-    int k = 16;               // k-mer size (<= 31)
-    int w = 6;                // minimizer window (k-mers per window)
-    int minOverlap = 50;      // minimum overlap length (bases)
-    double maxErr = 0.10;     // max edit rate inside an overlap
-    int minHits = 2;          // min shared minimizers on one diagonal
-    int maxOcc = 100;         // k-mers occurring more often are treated as repeats
-    int clusterGap = 8;       // diagonal slack when clustering seed hits
-    int fuzz = 10;            // transitive reduction slack
-    double ambiguity = 0.90;  // second-best edge >= ambiguity*best => ambiguous junction
-    int minContigReads = 3;   // contigs built from fewer reads are discarded
-    int minContigLen = 150;   // contigs shorter than this are discarded at the end
-    int polishRounds = 2;     // consensus rounds
-    int mapBand = 12;         // band half-width when mapping reads to contigs
-    double mapErr = 0.20;     // max edit rate to accept a read mapping
-    int minVarSupport = 4;    // reads supporting a variant allele
-    double minVarFrac = 0.20; // fraction of coverage supporting a variant allele
-    int threads = 0;          // 0 = hardware concurrency
-    bool verbose = false;
+    int k = 16;
+    int w = 6;
+    int minOverlap = 50;
+    double maxErr = 0.10;
+    int minHits = 2;
+    int maxOcc = 100;
+    int clusterGap = 8;
+    int fuzz = 10;
+    double ambiguity = 0.90;
+    int minContigReads = 3;
+    int minContigLen = 150;
+    int polishRounds = 2;
+    int mapBand = 12;
+    double mapErr = 0.20;
+    int minVarSupport = 4;
+    double minVarFrac = 0.20;
+    int threads = 0;
 };
 
-// -------------------------------------------------------------------- reads
 struct Read {
-    std::string name;
-    std::string seq;   // upper-case ACGT
-    std::string qual;  // Phred+33, empty when unknown
+    string name;
+    string seq;
+    string qual;
 };
 
 inline int baseCode(char c) {
@@ -76,18 +70,17 @@ inline char complementBase(char c) {
     }
 }
 
-inline void revcompInto(const std::string& s, std::string& out) {
+inline void revcompInto(const string& s, string& out) {
     out.resize(s.size());
     const size_t n = s.size();
     for (size_t i = 0; i < n; i++) out[n - 1 - i] = complementBase(s[i]);
 }
-inline std::string revcomp(const std::string& s) {
-    std::string r;
+inline string revcomp(const string& s) {
+    string r;
     revcompInto(s, r);
     return r;
 }
 
-// Keep only ACGT; anything else becomes 'A' with minimal quality.
 inline void normalizeRead(Read& r) {
     for (size_t i = 0; i < r.seq.size(); i++) {
         int c = baseCode(r.seq[i]);
@@ -100,43 +93,50 @@ inline void normalizeRead(Read& r) {
     }
 }
 
-inline bool loadReads(const std::string& path, std::vector<Read>& out, std::string& err) {
-    std::ifstream in(path, std::ios::binary);
+inline bool loadReads(const string& path, vector<Read>& out, string& err) {
+    ifstream in(path, ios::binary);
     if (!in) {
         err = "cannot open " + path;
         return false;
     }
-    std::string line;
-    auto chomp = [](std::string& s) {
-        while (!s.empty() && (s.back() == '\r' || s.back() == '\n')) s.pop_back();
+    string line;
+    auto chomp = [](string& s) {
+        while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t'))
+            s.pop_back();
     };
-    if (!std::getline(in, line)) return true;  // empty file
+    if (!getline(in, line)) return true;
+    if (line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3);
     chomp(line);
     while (in || !line.empty()) {
         if (line.empty()) {
-            if (!std::getline(in, line)) break;
+            if (!getline(in, line)) break;
             chomp(line);
             continue;
         }
         if (line[0] == '>') {
             Read r;
             r.name = line.substr(1);
-            while (std::getline(in, line)) {
+            while (getline(in, line)) {
                 chomp(line);
                 if (!line.empty() && line[0] == '>') break;
                 r.seq += line;
                 line.clear();
             }
             normalizeRead(r);
-            out.push_back(std::move(r));
+            out.push_back(move(r));
             if (line.empty()) break;
         } else if (line[0] == '@') {
             Read r;
             r.name = line.substr(1);
-            std::string plus;
-            if (!std::getline(in, r.seq)) break;
-            if (!std::getline(in, plus)) break;
-            if (!std::getline(in, r.qual)) break;
+            string plus;
+            if (!getline(in, r.seq) || !getline(in, plus) || !getline(in, r.qual)) {
+                err = "file ends in the middle of read " + r.name;
+                return false;
+            }
+            if (plus.empty() || plus[0] != '+') {
+                err = "missing '+' line for read " + r.name;
+                return false;
+            }
             chomp(r.seq);
             chomp(r.qual);
             if (r.qual.size() != r.seq.size()) {
@@ -144,25 +144,24 @@ inline bool loadReads(const std::string& path, std::vector<Read>& out, std::stri
                 return false;
             }
             normalizeRead(r);
-            out.push_back(std::move(r));
-            if (!std::getline(in, line)) break;
+            out.push_back(move(r));
+            if (!getline(in, line)) break;
             chomp(line);
         } else {
-            // plain one-sequence-per-line format
             Read r;
-            r.name = "r" + std::to_string(out.size());
+            r.name = "r" + to_string(out.size());
             r.seq = line;
             normalizeRead(r);
-            out.push_back(std::move(r));
-            if (!std::getline(in, line)) break;
+            out.push_back(move(r));
+            if (!getline(in, line)) break;
             chomp(line);
         }
     }
     return true;
 }
 
-inline bool writeFasta(const std::string& path, const std::vector<Read>& reads) {
-    std::ofstream o(path, std::ios::binary);
+inline bool writeFasta(const string& path, const vector<Read>& reads) {
+    ofstream o(path, ios::binary);
     if (!o) return false;
     for (const auto& r : reads) {
         o << '>' << r.name << '\n';
@@ -172,19 +171,18 @@ inline bool writeFasta(const std::string& path, const std::vector<Read>& reads) 
     return true;
 }
 
-inline bool writeFastq(const std::string& path, const std::vector<Read>& reads) {
-    std::ofstream o(path, std::ios::binary);
+inline bool writeFastq(const string& path, const vector<Read>& reads) {
+    ofstream o(path, ios::binary);
     if (!o) return false;
     for (const auto& r : reads) {
         o << '@' << r.name << '\n' << r.seq << "\n+\n";
         if (r.qual.size() == r.seq.size()) o << r.qual << '\n';
-        else o << std::string(r.seq.size(), 'I') << '\n';
+        else o << string(r.seq.size(), 'I') << '\n';
     }
     return true;
 }
 
-// Phred weight of base i in a read (constant when qualities are unknown).
-inline uint32_t baseWeight(const std::string& qual, size_t i) {
+inline uint32_t baseWeight(const string& qual, size_t i) {
     if (i >= qual.size()) return 10;
     int q = qual[i] - 33;
     if (q < 1) q = 1;
@@ -192,7 +190,6 @@ inline uint32_t baseWeight(const std::string& qual, size_t i) {
     return (uint32_t)q;
 }
 
-// ------------------------------------------------------------------- random
 inline uint64_t mix64(uint64_t x) {
     x += 0x9e3779b97f4a7c15ULL;
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
@@ -209,13 +206,12 @@ struct Rng {
     double normal() {
         double u1 = uniform(), u2 = uniform();
         if (u1 < 1e-12) u1 = 1e-12;
-        return std::sqrt(-2.0 * std::log(u1)) * std::cos(6.283185307179586 * u2);
+        return sqrt(-2.0 * log(u1)) * cos(6.283185307179586 * u2);
     }
 };
 
-// ------------------------------------------------------------ time / memory
 inline double nowSec() {
-    using namespace std::chrono;
+    using namespace chrono;
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
@@ -236,23 +232,21 @@ inline size_t peakMemoryBytes() {
     if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return pmc.PeakWorkingSetSize;
     return 0;
 #else
-    std::ifstream f("/proc/self/status");
-    std::string line;
-    while (std::getline(f, line)) {
-        if (line.rfind("VmHWM:", 0) == 0) return (size_t)std::stoull(line.substr(6)) * 1024;
+    ifstream f("/proc/self/status");
+    string line;
+    while (getline(f, line)) {
+        if (line.rfind("VmHWM:", 0) == 0) return (size_t)stoull(line.substr(6)) * 1024;
     }
     return 0;
 #endif
 }
 
-// ------------------------------------------------------------------ threads
 inline int resolveThreads(int t) {
     if (t > 0) return t;
-    unsigned h = std::thread::hardware_concurrency();
+    unsigned h = thread::hardware_concurrency();
     return h ? (int)h : 1;
 }
 
-// Runs f(begin, end, threadId) over [0, n) in dynamically scheduled chunks.
 template <class F>
 void parallelFor(size_t n, int threads, F f, size_t chunk = 128) {
     threads = resolveThreads(threads);
@@ -260,18 +254,18 @@ void parallelFor(size_t n, int threads, F f, size_t chunk = 128) {
         if (n) f((size_t)0, n, 0);
         return;
     }
-    std::atomic<size_t> cursor{0};
+    atomic<size_t> cursor{0};
     auto worker = [&](int tid) {
         for (;;) {
             size_t b = cursor.fetch_add(chunk);
             if (b >= n) break;
-            f(b, std::min(n, b + chunk), tid);
+            f(b, min(n, b + chunk), tid);
         }
     };
-    std::vector<std::thread> pool;
+    vector<thread> pool;
     for (int t = 1; t < threads; t++) pool.emplace_back(worker, t);
     worker(0);
     for (auto& th : pool) th.join();
 }
 
-}  // namespace dna
+}

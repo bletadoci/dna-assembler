@@ -1,4 +1,3 @@
-// End-to-end pipeline: dedupe -> index -> overlaps -> graph -> layout -> consensus -> variants.
 #pragma once
 
 #include <string>
@@ -10,21 +9,20 @@
 
 namespace dna {
 
+using namespace std;
+
 struct Contig {
-    std::string name;
-    std::string seq;
+    string name;
+    string seq;
 };
 
 struct AssemblyResult {
-    std::vector<Contig> contigs;       // longest first
-    std::vector<Variant> variants;     // reference differences + pileup minor alleles
+    vector<Contig> contigs;
+    vector<Variant> variants;
     Stats stats;
 };
 
-// Reconstructs the genome from `reads`. NOTE: unique reads are moved out of `reads`
-// (it is left in an unspecified state) to avoid copying large inputs.
-// `ref` / `truth` are optional and only used for evaluation and variant coordinates.
-AssemblyResult assembleReads(std::vector<Read>& reads, const Params& p, const std::string* ref = nullptr,
-                             const std::vector<Variant>* truth = nullptr);
+AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string* ref = nullptr,
+                             const vector<Variant>* truth = nullptr);
 
-}  // namespace dna
+}

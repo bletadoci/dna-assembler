@@ -48,11 +48,16 @@ dna-assembler/
 ├── src/                implementations (+ main.cpp, the CLI)
 ├── tests/test_main.cpp assert-style unit and end-to-end tests
 ├── data/sample.*       small ready-made dataset (reads, reference, truth)
+├── examples/           tiny datasets used by EXAMPLE.md
 ├── CMakeLists.txt      build (static library `dnacore`, executables `dnaasm`, `dnatests`)
 ├── README.md           usage + measured results
 ├── DOCUMENTATION.md    this file
-└── BoniListat.txt      (empty, from the original skeleton; unused)
+├── EXPLAINED.md        beginner's guide, including the list of fixed bugs
+├── EXAMPLE.md          worked example, start to finish
+└── CHAT.md             saved question-and-answer session
 ```
+
+The source files contain no comments; this document is the reference for what each part does.
 
 Everything lives in the namespace `dna`. The library (`dnacore`) contains all modules except `main.cpp`;
 both `dnaasm` (the CLI) and `dnatests` link against it. Windows builds link `psapi` for memory measurement,
@@ -128,7 +133,9 @@ reads ─► dedupe ─► KmerIndex ─► per-read candidates ─► banded ov
   (reuses a buffer, avoids allocation in hot loops), `normalizeRead` (any non-ACGT base becomes `A` with
   the lowest quality so the pipeline only ever sees four letters).
 * **`loadReads`** – auto-detects the format from the first character: `>` FASTA (multi-line sequences
-  allowed), `@` FASTQ (4-line records, quality length is validated), otherwise one sequence per line.
+  allowed), `@` FASTQ (4-line records; the `+` line and quality length are validated, and a file ending inside a
+  record is an error), otherwise one sequence per line. A leading UTF-8 byte-order mark and trailing spaces or
+  tabs are ignored.
   `writeFasta` (80-column lines) and `writeFastq` (fills `I` when qualities are missing).
 * **`baseWeight(qual, i)`** – Phred score of base *i* clamped to 1..40, or 10 when no qualities exist.
   Used as the vote weight in consensus.
@@ -195,6 +202,7 @@ better because DP values never decrease along a path). Cost O(L · band) instead
 4. Classify:
    * `d ≥ 0`: B inside A if `d + lenB ≤ lenA` (→ `BContainedInA`) else a dovetail A→B.
    * `d < 0`: A inside B if `d + lenB ≥ lenA` (→ `AContainedInB`) else a dovetail B→A.
+   * `d = 0` with B longer than A: both start together, so A is inside B (→ `AContainedInB`).
 5. Result holds `len`, `ed`, `identity = 1 − ed/len`.
 
 Because the slices are aligned globally, an indel near the end of the overlap can cost slightly more than its
@@ -218,7 +226,7 @@ are *not* stored as edges – they only set a "contained" flag on the smaller re
 If `u → v` and `v → w` exist and `u → w` has (almost) the offset of the two combined
 (`|d(u,v) + d(v,w) − d(u,w)| ≤ fuzz`), then `u → w` is implied by the path through `v` and is marked dropped.
 This removes the many long-range edges that exist at high coverage, typically cutting the edge count by
-~6× (e.g. 64,230 → 10,337 on the 100 kb test). It only ever removes edges with a larger offset than an
+~6× (e.g. 62,508 → 10,118 on the 100 kb test). It only ever removes edges with a larger offset than an
 alternative, so the best (nearest) neighbour is never dropped.
 
 **Ambiguity count.** For each node the best and second-best surviving edge scores are compared; if
@@ -309,7 +317,8 @@ string) → (read count, weight).
 **`variantPass`** – maps once more against the *final* contigs (so coordinates are exact) and reports:
 * **SNP** where a non-consensus base has ≥ `minVarSupport` reads **and** ≥ `minVarFrac` of the column's reads.
 * **DEL** the same way for the deletion symbol; adjacent deleted columns are merged into one multi-base deletion.
-* **INS** for stored insertion strings meeting the same thresholds (`cpos = column + 1`).
+* **INS** for stored insertion strings meeting the same thresholds (`cpos = column + 1`). Insertions within
+  `mapBand` (12) bases of either contig end are not reported: reads running past the end look like insertions there.
 Sequencing noise is ≈ 1 % per base and mostly low quality, so a *different* allele at ≥ 20 % frequency with ≥ 4
 reads is very unlikely to be an error; this is how errors are told apart from true variation (e.g. a
 subpopulation). It also returns, per read, whether it mapped.
@@ -333,7 +342,9 @@ subpopulation). It also returns, per read, whether it mapped.
        typically tens of bases) and read the variants off the traceback: mismatch → SNP, run of `I` → INS,
        run of `D` → DEL. Two indels separated by up to 2 matching bases are merged only if a single indel
        gives exactly the same sequence; otherwise both are reported.
-    5. Flanks before the first and after the last anchor (up to 1000 bp) are aligned the same way.
+    5. Flanks before the first and after the last anchor (up to 1000 bp) are aligned the same way, except that
+       the outer end of the reference is free (up to 32 extra reference bases are offered and unused ones cost
+       nothing). Without this, one indel near a contig end was reported together with a second, false one.
     6. Gaps whose DP would exceed 16 million cells are not aligned in detail (counted as edit distance,
        no variants), which protects memory.
     7. Produces `cmap` (contig position → reference position), edit distance, aligned/unaligned counts and the
@@ -341,7 +352,8 @@ subpopulation). It also returns, per read, whether it mapped.
 * **`evaluateVariants(detected, truth, indelTol = 5, ref = nullptr)`** – a detected variant is a true positive if
   there is an unmatched truth variant of the same type (SNP: same position and alt base; INS/DEL: position within
   ±5, and applying either one to the reference gives the same sequence – indel placement is inherently ambiguous
-  in repeats/homopolymers; without `ref` only the lengths are compared). Each truth
+  in repeats/homopolymers; without `ref` only the lengths are compared, which only direct library calls can reach
+  because the command line requires `--ref` with `--truth`). Each truth
   entry can be matched once; a second detection of an already-matched truth variant is ignored (neither TP nor
   FP). Unmatched detections are false positives, unmatched truth entries false negatives.
 
@@ -387,7 +399,9 @@ Definitions:
   [--min-hits] [--max-occ] [--threads] [--rounds] [--min-support] [--min-frac] [--min-contig]`
   Writes `<out>.contigs.fa`, `<out>.variants.tsv`, `<out>.stats.txt` and prints the statistics. The output
   folder is created if needed; the exit code is 1 if an output cannot be written. Settings that cannot work
-  (for example `-w 0` or a genome under 500 bp) are rejected with a message.
+  are rejected with a message and exit code 2: for example `-w 0`, a genome under 500 bp, a value that is not a
+  number, `--threads` outside 0–1024, error rates adding up to more than 0.5, or `--truth` without `--ref`.
+  Unknown option names are ignored, so check spelling.
 * `dnaasm bench --sizes 1000,5000,... [--cov] [--read-len] [--csv FILE]` – for each read count simulates a
   genome of `reads × readLen / cov` bases entirely in memory, assembles it, and prints/writes one CSV row. This is the
   scalability experiment.
@@ -406,7 +420,7 @@ Definitions:
 | Errors vs mutations | quality-weighted pileup voting; variant only if ≥ 4 reads and ≥ 20 % | noise is rare and low quality, variants are consistent |
 | Repeats | skip over-frequent k-mers; count ambiguous junctions | cap work; make unresolved spots visible |
 | Uneven coverage | per-read candidates, trimming only at < 2 reads | works at 12× in tests |
-| Practical at 100k–500k reads | threads, flat arrays, streaming candidates | 20 s / 0.8 GB for 500k reads |
+| Practical at 100k–500k reads | threads, flat arrays, streaming candidates | about 100 s / 0.8 GB for 500k reads on a 4-thread laptop |
 
 ---
 
@@ -421,7 +435,12 @@ Run `build/dnatests`. Checks:
 6. `alignToContig` aligns a read with a deletion at the right start with cost 1.
 7. Over 2,000 random indel cases, applying the reported variants to the reference rebuilds the contig exactly.
 8. Variant scoring rejects an indel of the right length but wrong content, and accepts an equivalent placement.
-9. End-to-end on a simulated 30 kb genome: at least one contig, identity > 98 %, > 90 % of reads incorporated,
+9. Over 2,000 indels near a contig end, the report never needs more edits than the true change.
+10. Reads running past either contig end produce no variant.
+11. A 2-base deletion next to a SNP is reported as one deletion.
+12. A read starting together with a longer read counts as contained.
+13. Input loading: byte-order mark, trailing whitespace, cut-off FASTQ and missing `+` line.
+14. End-to-end on a simulated 30 kb genome: at least one contig, identity > 98 %, > 90 % of reads incorporated,
    ≥ 70 % of planted variants found, candidate pairs < 5 % of all pairs.
 
 ---
