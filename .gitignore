@@ -5,3 +5,4 @@ out/
 data/*
 !data/sample.*
 *.md
+!README.md
