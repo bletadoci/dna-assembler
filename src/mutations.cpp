@@ -394,17 +394,6 @@ ContigAlignment ReferenceIndex::align(const string& contig) const {
     matches(contig, forward);
     matches(revcomp(contig), backward);
 
-    vector<Segment> anchors;
-    for (const auto& m : forward) {
-        const int64_t c = m.first, d = (int64_t)m.second - c;
-        anchors.push_back({c, c + k, d, d, d, d, false, 1});
-    }
-    for (const auto& m : backward) {
-        const int64_t c = n - k - (int64_t)m.first, d = (int64_t)m.second + c;
-        anchors.push_back({c, c + k, d, d, d, d, true, 1});
-    }
-    sort(anchors.begin(), anchors.end(), [](const Segment& a, const Segment& b) { return a.start < b.start; });
-
     auto join = [](vector<Segment>& list, const Segment& s) {
         if (!list.empty() && continues(list.back(), s)) {
             list.back().end = s.end;
@@ -416,11 +405,30 @@ ContigAlignment ReferenceIndex::align(const string& contig) const {
             list.push_back(s);
         }
     };
-    vector<Segment> runs, segments;
-    for (const auto& a : anchors) join(runs, a);
+    vector<Segment> forwardRuns, backwardRuns;
+    for (const auto& m : forward) {
+        const int64_t c = m.first, d = (int64_t)m.second - c;
+        join(forwardRuns, {c, c + k, d, d, d, d, false, 1});
+    }
+    for (auto m = backward.rbegin(); m != backward.rend(); ++m) {
+        const int64_t c = n - k - (int64_t)m->first, d = (int64_t)m->second + c;
+        join(backwardRuns, {c, c + k, d, d, d, d, true, 1});
+    }
+    vector<Segment> runs = forwardRuns;
+    runs.insert(runs.end(), backwardRuns.begin(), backwardRuns.end());
+    stable_sort(runs.begin(), runs.end(), [](const Segment& a, const Segment& b) { return a.anchors > b.anchors; });
+
     const size_t minAnchors = 2;
-    for (const auto& r : runs)
-        if (r.anchors >= minAnchors) join(segments, r);
+    vector<Segment> chosen, segments;
+    for (const auto& r : runs) {
+        if (r.anchors < minAnchors) break;
+        bool covered = false;
+        for (const auto& other : chosen)
+            covered = covered || 2 * (min(r.end, other.end) - max(r.start, other.start)) > r.end - r.start;
+        if (!covered) chosen.push_back(r);
+    }
+    sort(chosen.begin(), chosen.end(), [](const Segment& a, const Segment& b) { return a.start < b.start; });
+    for (const auto& r : chosen) join(segments, r);
 
     auto mismatch = [&](const Segment& s, bool atEnd, int64_t i) {
         const int64_t d = atEnd ? s.last : s.first;
@@ -453,6 +461,7 @@ ContigAlignment ReferenceIndex::align(const string& contig) const {
     res.cmap.assign(contig.size(), -1);
     res.reversed.assign(contig.size(), 0);
     res.misjoins = segments.size() > 1 ? segments.size() - 1 : 0;
+    int64_t previousEnd = -1;
     for (size_t s = 0; s + 1 < cut.size(); s++) {
         const int64_t from = cut[s], len = cut[s + 1] - from;
         const bool rev = !segments.empty() && segments[s].rev;
@@ -464,7 +473,13 @@ ContigAlignment ReferenceIndex::align(const string& contig) const {
             maxDiag = segments[s].high + shift + maxShift;
         }
         ContigAlignment part = alignBlock(rev ? revcomp(block) : block, minDiag, maxDiag);
-        if (!part.ok) continue;
+        if (!part.ok) {
+            previousEnd = -1;
+            continue;
+        }
+        if (!rev && previousEnd >= 0 && part.refStart - previousEnd > maxShift)
+            res.jumps.push_back({previousEnd, part.refStart, from});
+        previousEnd = rev ? -1 : part.refEnd;
         res.ok = true;
         res.editDistance += part.editDistance;
         res.spans.push_back({part.refStart, part.refEnd});

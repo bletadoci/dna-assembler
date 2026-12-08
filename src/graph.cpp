@@ -75,28 +75,7 @@ size_t OverlapGraph::reduceTransitive(int fuzz) {
     return removed;
 }
 
-bool OverlapGraph::linked(uint32_t a, uint32_t b) const {
-    for (uint64_t i = offsets_[a]; i < offsets_[a + 1]; i++)
-        if (edges_[i].to == b) return true;
-    for (uint64_t i = offsets_[b]; i < offsets_[b + 1]; i++)
-        if (edges_[i].to == a) return true;
-    return false;
-}
-
-bool OverlapGraph::isFork(size_t u, double forkRatio) const {
-    float top = 0;
-    for (uint64_t i = offsets_[u]; i < offsets_[u + 1]; i++)
-        if (!dropped_[i]) top = max(top, edges_[i].score);
-    vector<uint32_t> rivals;
-    for (uint64_t i = offsets_[u]; i < offsets_[u + 1]; i++)
-        if (!dropped_[i] && edges_[i].score >= forkRatio * top) rivals.push_back(edges_[i].to);
-    for (size_t i = 0; i < rivals.size(); i++)
-        for (size_t j = i + 1; j < rivals.size(); j++)
-            if (!linked(rivals[i], rivals[j])) return true;
-    return false;
-}
-
-void OverlapGraph::selectBestOverlaps(double ambiguity, double forkRatio) {
+void OverlapGraph::selectBestOverlaps(double ambiguity) {
     const size_t nodes = numNodes();
     vector<int64_t> best(nodes, -1);
     ambiguous_ = 0;
@@ -141,12 +120,8 @@ void OverlapGraph::selectBestOverlaps(double ambiguity, double forkRatio) {
         }
         return x;
     };
-    vector<uint8_t> fork(nodes);
-    for (size_t u = 0; u < nodes; u++) fork[u] = isFork(u, forkRatio);
     for (const Cand& c : cands) {
         const uint32_t u = c.u, v = edges_[c.idx].to;
-        auto weak = [&](uint32_t x) { return best[x] >= 0 && c.score < forkRatio * edges_[best[x]].score; };
-        if (fork[u] || fork[v ^ 1] || weak(u) || weak(v ^ 1)) continue;
         if (next_[u] >= 0 || next_[v ^ 1] >= 0) continue;
         const uint32_t ru = find(u >> 1), rv = find(v >> 1);
         if (ru == rv) continue;

@@ -23,7 +23,7 @@ public:
 
     size_t reduceTransitive(int fuzz);
 
-    void selectBestOverlaps(double ambiguity, double forkRatio);
+    void selectBestOverlaps(double ambiguity);
 
     size_t numNodes() const { return offsets_.empty() ? 0 : offsets_.size() - 1; }
     size_t numEdges() const { return edges_.size(); }
@@ -39,9 +39,6 @@ public:
     int32_t nextOffset(uint32_t u) const { return nextD_[u]; }
 
 private:
-    bool linked(uint32_t a, uint32_t b) const;
-    bool isFork(size_t u, double forkRatio) const;
-
     vector<uint64_t> offsets_;
     vector<Edge> edges_;
     vector<uint8_t> dropped_;

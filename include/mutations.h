@@ -33,6 +33,10 @@ struct EvalResult {
 EvalResult evaluateVariants(const vector<Variant>& detected, const vector<Variant>& truth, const string& ref,
                             int indelTol = 5);
 
+struct Jump {
+    int64_t refFrom, refTo, cpos;
+};
+
 struct ContigAlignment {
     bool ok = false;
     vector<Variant> variants;
@@ -42,6 +46,7 @@ struct ContigAlignment {
     vector<pair<int64_t, int64_t>> spans;
     vector<uint8_t> reversed;
     size_t misjoins = 0;
+    vector<Jump> jumps;
 
     void toReference(Variant& v) const;
 };

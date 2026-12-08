@@ -168,7 +168,7 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
     st.edgesBefore = g.numEdges();
     g.reduceTransitive(p.fuzz);
     st.edgesAfter = g.edgesAfterReduction();
-    g.selectBestOverlaps(p.ambiguity, p.forkRatio);
+    g.selectBestOverlaps(p.ambiguity);
     st.links = g.numLinks();
     st.ambiguousJunctions = g.ambiguousJunctions();
     st.tGraph = stage.lap();
@@ -265,11 +265,30 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
             }
         }
         sort(covered.begin(), covered.end());
-        int64_t cov = 0, curEnd = -1;
+        vector<pair<int64_t, int64_t>> merged;
         for (const auto& iv : covered) {
-            const int64_t s = max(iv.first, curEnd);
-            if (iv.second > s) cov += iv.second - s;
-            curEnd = max(curEnd, iv.second);
+            if (!merged.empty() && iv.first <= merged.back().second)
+                merged.back().second = max(merged.back().second, iv.second);
+            else merged.push_back(iv);
+        }
+        int64_t cov = 0;
+        for (const auto& iv : merged) cov += iv.second - iv.first;
+        for (size_t i = 0; i < aligns.size(); i++) {
+            for (const Jump& jump : aligns[i].jumps) {
+                int64_t seen = 0;
+                for (const auto& iv : merged)
+                    seen += max<int64_t>(0, min(iv.second, jump.refTo) - max(iv.first, jump.refFrom));
+                if (seen * 10 >= jump.refTo - jump.refFrom) continue;
+                Variant v;
+                v.type = "DEL";
+                v.pos = jump.refFrom;
+                v.cpos = jump.cpos;
+                v.contig = (int)i;
+                v.ref = ref->substr((size_t)jump.refFrom, (size_t)(jump.refTo - jump.refFrom));
+                v.source = "reference";
+                res.variants.push_back(v);
+                st.misjoins--;
+            }
         }
         st.refCovered = cov;
         st.editDistance = alignedEd + (st.refLength - cov);

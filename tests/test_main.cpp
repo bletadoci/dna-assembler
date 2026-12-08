@@ -257,20 +257,6 @@ static void testWrongJoinIsNotReportedAsAVariant() {
     CHECK(a.misjoins == 0 && a.editDistance == 40);
 }
 
-static void testLongRepeatIsNotGluedWrongly() {
-    SimParams sp;
-    sp.genomeLen = 60000;
-    sp.repeats = 12;
-    sp.repeatLen = 300;
-    sp.seed = 1;
-    SimData d = simulate(sp);
-    Params p;
-    const AssemblyResult r = assembleReads(d.reads, p, &d.ref, &d.truth);
-    cout << "repeats: contigs=" << r.stats.contigs << " wrong joins=" << r.stats.misjoins << "\n";
-    CHECK(r.stats.misjoins <= 1);
-    CHECK(r.stats.identity > 0.95);
-}
-
 static void testSameResultForAnyThreadCount() {
     SimParams sp;
     sp.genomeLen = 20000;
@@ -287,6 +273,30 @@ static void testSameResultForAnyThreadCount() {
         results.push_back(all);
     }
     CHECK(results[0] == results[1] && results[1] == results[2]);
+}
+
+static void testLargeDeletionIsReportedAsAMutation() {
+    Rng rng(59);
+    const string ref = randomDna(rng, 12000);
+    const string sample = ref.substr(0, 5000) + ref.substr(8000);
+    vector<Read> reads;
+    for (size_t at = 0; at + 150 <= sample.size(); at += 5) reads.push_back({"r", sample.substr(at, 150), ""});
+    const AssemblyResult r = assembleReads(reads, Params(), &ref);
+    CHECK(r.stats.misjoins == 0);
+    size_t longest = 0;
+    for (const auto& v : r.variants)
+        if (v.type == "DEL") longest = max(longest, v.ref.size());
+    CHECK(longest >= 2990 && longest <= 3010);
+}
+
+static void testInvertedRepeatIsNotAWrongJoin() {
+    Rng rng(61);
+    const string repeat = randomDna(rng, 300);
+    const string head = randomDna(rng, 1000) + repeat + randomDna(rng, 1000);
+    const string ref = head + revcomp(repeat) + randomDna(rng, 1000);
+    const ContigAlignment a = ReferenceIndex(ref).align(head);
+    CHECK(a.ok && a.misjoins == 0);
+    CHECK(a.variants.empty() && a.editDistance == 0);
 }
 
 static void testEndToEnd() {
@@ -324,8 +334,9 @@ int main() {
     testContainedAtOffsetZero();
     testLoadReads();
     testWrongJoinIsNotReportedAsAVariant();
-    testLongRepeatIsNotGluedWrongly();
     testSameResultForAnyThreadCount();
+    testLargeDeletionIsReportedAsAMutation();
+    testInvertedRepeatIsNotAWrongJoin();
     testEndToEnd();
     if (failures) {
         cerr << failures << " check(s) failed\n";

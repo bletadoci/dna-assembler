@@ -35,7 +35,6 @@ struct Params {
     int clusterGap = 8;
     int fuzz = 10;
     double ambiguity = 0.90;
-    double forkRatio = 0.80;
     int minContigReads = 3;
     int minContigLen = 150;
     int polishRounds = 2;
