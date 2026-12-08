@@ -248,13 +248,19 @@ int ReferenceIndex::orientation(const string& contig) const {
     return fw >= rv ? 1 : -1;
 }
 
-ContigAlignment ReferenceIndex::align(const string& contig) const {
+ContigAlignment ReferenceIndex::alignBlock(const string& contig, int64_t minDiag, int64_t maxDiag) const {
     ContigAlignment res;
     const int k = k_;
     const int64_t nc = (int64_t)contig.size(), nr = (int64_t)ref_.size();
     res.cmap.assign(contig.size(), -1);
     vector<pair<uint32_t, uint32_t>> M;
     matches(contig, M);
+    M.erase(remove_if(M.begin(), M.end(),
+                      [&](const pair<uint32_t, uint32_t>& m) {
+                          const int64_t diag = (int64_t)m.second - (int64_t)m.first;
+                          return diag < minDiag || diag > maxDiag;
+                      }),
+            M.end());
     if (M.empty()) {
         return res;
     }
@@ -364,6 +370,134 @@ ContigAlignment ReferenceIndex::align(const string& contig) const {
     res.refEnd = refHi;
     res.ok = true;
     return res;
+}
+
+namespace {
+
+struct Segment {
+    int64_t start, end, first, last, low, high;
+    bool rev;
+    size_t anchors;
+};
+
+const int64_t maxShift = 100;
+
+bool continues(const Segment& a, const Segment& b) {
+    return a.rev == b.rev && llabs(b.first - a.last) <= maxShift;
+}
+
+}
+
+ContigAlignment ReferenceIndex::align(const string& contig) const {
+    const int64_t n = (int64_t)contig.size(), k = k_, nr = (int64_t)ref_.size();
+    vector<pair<uint32_t, uint32_t>> forward, backward;
+    matches(contig, forward);
+    matches(revcomp(contig), backward);
+
+    vector<Segment> anchors;
+    for (const auto& m : forward) {
+        const int64_t c = m.first, d = (int64_t)m.second - c;
+        anchors.push_back({c, c + k, d, d, d, d, false, 1});
+    }
+    for (const auto& m : backward) {
+        const int64_t c = n - k - (int64_t)m.first, d = (int64_t)m.second + c;
+        anchors.push_back({c, c + k, d, d, d, d, true, 1});
+    }
+    sort(anchors.begin(), anchors.end(), [](const Segment& a, const Segment& b) { return a.start < b.start; });
+
+    auto join = [](vector<Segment>& list, const Segment& s) {
+        if (!list.empty() && continues(list.back(), s)) {
+            list.back().end = s.end;
+            list.back().last = s.last;
+            list.back().anchors += s.anchors;
+            list.back().low = min(list.back().low, s.low);
+            list.back().high = max(list.back().high, s.high);
+        } else {
+            list.push_back(s);
+        }
+    };
+    vector<Segment> runs, segments;
+    for (const auto& a : anchors) join(runs, a);
+    const size_t minAnchors = 2;
+    for (const auto& r : runs)
+        if (r.anchors >= minAnchors) join(segments, r);
+
+    auto mismatch = [&](const Segment& s, bool atEnd, int64_t i) {
+        const int64_t d = atEnd ? s.last : s.first;
+        const int64_t r = s.rev ? d + k - 1 - i : d + i;
+        if (r < 0 || r >= nr) return 1;
+        return (int)(contig[i] != (s.rev ? complementBase(ref_[r]) : ref_[r]));
+    };
+    vector<int64_t> cut = {0};
+    for (size_t s = 0; s + 1 < segments.size(); s++) {
+        const Segment &a = segments[s], &b = segments[s + 1];
+        int64_t at = (a.end + b.start) / 2;
+        if (b.start > a.end) {
+            int64_t cost = 0;
+            for (int64_t i = a.end; i < b.start; i++) cost += mismatch(b, false, i);
+            int64_t best = cost;
+            at = a.end;
+            for (int64_t i = a.end; i < b.start; i++) {
+                cost += mismatch(a, true, i) - mismatch(b, false, i);
+                if (cost < best) {
+                    best = cost;
+                    at = i + 1;
+                }
+            }
+        }
+        cut.push_back(max(at, cut.back()));
+    }
+    cut.push_back(n);
+
+    ContigAlignment res;
+    res.cmap.assign(contig.size(), -1);
+    res.reversed.assign(contig.size(), 0);
+    res.misjoins = segments.size() > 1 ? segments.size() - 1 : 0;
+    for (size_t s = 0; s + 1 < cut.size(); s++) {
+        const int64_t from = cut[s], len = cut[s + 1] - from;
+        const bool rev = !segments.empty() && segments[s].rev;
+        const string block = contig.substr((size_t)from, (size_t)len);
+        int64_t minDiag = -nr - n, maxDiag = nr + n;
+        if (!segments.empty()) {
+            const int64_t shift = rev ? k - len - from : from;
+            minDiag = segments[s].low + shift - maxShift;
+            maxDiag = segments[s].high + shift + maxShift;
+        }
+        ContigAlignment part = alignBlock(rev ? revcomp(block) : block, minDiag, maxDiag);
+        if (!part.ok) continue;
+        res.ok = true;
+        res.editDistance += part.editDistance;
+        res.spans.push_back({part.refStart, part.refEnd});
+        for (auto v : part.variants) {
+            v.cpos = from + (rev ? len - v.cpos - (int64_t)v.alt.size() : v.cpos);
+            res.variants.push_back(v);
+        }
+        for (int64_t j = 0; j < len; j++) {
+            const int64_t c = from + (rev ? len - 1 - j : j);
+            res.cmap[c] = part.cmap[j];
+            res.reversed[c] = rev;
+        }
+    }
+    return res;
+}
+
+void ContigAlignment::toReference(Variant& v) const {
+    const int64_t c = v.cpos, size = (int64_t)cmap.size();
+    if (c < 0 || c > size) return;
+    const bool rev = c < size ? reversed[c] : c > 0 && reversed[c - 1];
+    int64_t r = -1;
+    if (v.type == "INS") {
+        if (!rev && c < size) r = cmap[c];
+        if (r < 0 && c > 0 && cmap[c - 1] >= 0) r = cmap[c - 1] + (rev ? 0 : 1);
+    } else {
+        const int64_t at = rev ? c + (int64_t)v.ref.size() - 1 : c;
+        if (at < size) r = cmap[at];
+    }
+    v.pos = r;
+    if (rev) {
+        v.ref = revcomp(v.ref);
+        v.alt = revcomp(v.alt);
+    }
 }
 
 }

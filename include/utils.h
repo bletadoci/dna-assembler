@@ -28,11 +28,14 @@ struct Params {
     int w = 6;
     int minOverlap = 50;
     double maxErr = 0.10;
+    bool adaptErr = true;
+    double adaptErrLimit = 0.15;
     int minHits = 2;
     int maxOcc = 100;
     int clusterGap = 8;
     int fuzz = 10;
     double ambiguity = 0.90;
+    double forkRatio = 0.80;
     int minContigReads = 3;
     int minContigLen = 150;
     int polishRounds = 2;

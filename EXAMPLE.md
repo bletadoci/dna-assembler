@@ -180,9 +180,13 @@ build\dnaasm.exe assemble --reads examples/repeat.fq --ref examples/repeat.ref.f
 
 The same 60 letters appear twice, and reads are only 40 long.
 
-**Result: 2 contigs** (208 and 80 letters) and 1 *ambiguous junction*. The chain broke inside the
-second copy of the repeat, losing 4 letters there. Both contigs are correct here, but with other data a
-long repeat can also cause pieces to be joined wrongly.
+**Result: 4 contigs** (112, 84, 80 and 68 letters) and 1 *ambiguous junction*. The program stops where
+the path forks, so the genome comes out in pieces covering 94.7% of it.
+
+Three pieces are correct. The 68-letter one is a **wrong join**: it has 4 letters from before the first
+copy, the repeat, then 4 letters from after the second copy. With so few letters outside the repeat, the
+difference is smaller than the allowed error. With default settings, pieces under 150 letters are thrown
+away; this example keeps pieces from 30 letters up.
 
 ### C. A damaged input file
 
@@ -203,4 +207,4 @@ A read has 8 letters but only 3 quality characters.
 | The same mistake in 4 or more reads, and at least 20% of them | Reported as a mutation (a false alarm) |
 | A real mutation in fewer than 4 reads, or under 20% | Not reported (a miss) |
 | A mutation in about 50% of copies | The vote is close to a tie, so either version may end up in the contig |
-| Very many mistakes per read | Overlaps are rejected and the result breaks into small pieces (try `-k 11 -w 4 --err 0.15`) |
+| Very many mistakes per read | Overlaps are rejected and the result breaks into small pieces (try `-k 11 -w 4`) |

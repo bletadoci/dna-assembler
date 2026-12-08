@@ -26,6 +26,28 @@ string orientedSeq(const vector<Read>& U, uint32_t node) {
     return (node & 1) ? revcomp(U[node >> 1].seq) : U[node >> 1].seq;
 }
 
+double overlapErrorLimit(const vector<Read>& U, const KmerIndex& index, const Params& p) {
+    Params loose = p;
+    loose.maxErr = max(p.maxErr, p.adaptErrLimit);
+    vector<Hit> hits;
+    vector<Minimizer> mz;
+    vector<float> differences;
+    const size_t step = max<size_t>(1, U.size() / 200);
+    for (size_t i = 0; i < U.size(); i += step) {
+        index.query(U[i].seq, -1, loose, hits, mz);
+        for (const Hit& h : hits) {
+            if (h.target == i) continue;
+            const string other = h.rc ? revcomp(U[h.target].seq) : U[h.target].seq;
+            const OvResult r = alignOverlap(U[i].seq, other, h.diag, loose);
+            if (r.kind != OvKind::None) differences.push_back(1.0f - r.identity);
+        }
+    }
+    if (differences.empty()) return p.maxErr;
+    const auto middle = differences.begin() + differences.size() / 2;
+    nth_element(differences.begin(), middle, differences.end());
+    return max(p.maxErr, min(p.adaptErrLimit, 4.0 * *middle));
+}
+
 }
 
 AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string* ref,
@@ -68,6 +90,10 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
     st.seeds = index.numSeeds();
     st.tIndex = stage.lap();
 
+    Params overlapParams = p;
+    if (p.adaptErr) overlapParams.maxErr = overlapErrorLimit(U, index, p);
+    st.overlapErrorLimit = overlapParams.maxErr;
+
     const int threads = resolveThreads(p.threads);
     vector<vector<OverlapRec>> localOvs(threads);
     unique_ptr<atomic<uint8_t>[]> containedA(new atomic<uint8_t>[n]());
@@ -89,7 +115,7 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
                     revcompInto(B, rc);
                     Bp = &rc;
                 }
-                const OvResult r = alignOverlap(A, *Bp, h.diag, p);
+                const OvResult r = alignOverlap(A, *Bp, h.diag, overlapParams);
                 if (r.kind == OvKind::None) continue;
                 acc++;
                 sumIdentity[tid] += r.identity;
@@ -125,6 +151,9 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
             vector<OverlapRec>().swap(v);
         }
     }
+    sort(ovs.begin(), ovs.end(), [](const OverlapRec& x, const OverlapRec& y) {
+        return x.a != y.a ? x.a < y.a : x.b < y.b;
+    });
     vector<uint8_t> contained(n);
     for (size_t i = 0; i < n; i++) contained[i] = containedA[i].load();
     containedA.reset();
@@ -139,7 +168,7 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
     st.edgesBefore = g.numEdges();
     g.reduceTransitive(p.fuzz);
     st.edgesAfter = g.edgesAfterReduction();
-    g.selectBestOverlaps(p.ambiguity);
+    g.selectBestOverlaps(p.ambiguity, p.forkRatio);
     st.links = g.numLinks();
     st.ambiguousJunctions = g.ambiguousJunctions();
     st.tGraph = stage.lap();
@@ -228,7 +257,8 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
             aligns[i] = refIndex->align(contigSeqs[i]);
             if (!aligns[i].ok) continue;
             alignedEd += aligns[i].editDistance;
-            covered.push_back({aligns[i].refStart, aligns[i].refEnd});
+            covered.insert(covered.end(), aligns[i].spans.begin(), aligns[i].spans.end());
+            st.misjoins += aligns[i].misjoins;
             for (auto v : aligns[i].variants) {
                 v.contig = (int)i;
                 res.variants.push_back(v);
@@ -246,13 +276,7 @@ AssemblyResult assembleReads(vector<Read>& reads, const Params& p, const string*
         st.identity = st.refLength ? 1.0 - (double)st.editDistance / (double)st.refLength : 0.0;
     }
     for (auto v : pileupVars) {
-        if (refIndex && v.contig >= 0 && aligns[v.contig].ok) {
-            const auto& cm = aligns[v.contig].cmap;
-            int64_t c = v.cpos;
-            int64_t r = (c >= 0 && c < (int64_t)cm.size()) ? cm[c] : -1;
-            if (r < 0 && v.type == "INS" && c > 0 && cm[c - 1] >= 0) r = cm[c - 1] + 1;
-            v.pos = r;
-        }
+        if (refIndex && v.contig >= 0 && aligns[v.contig].ok) aligns[v.contig].toReference(v);
         res.variants.push_back(v);
     }
     if (truth && ref) {

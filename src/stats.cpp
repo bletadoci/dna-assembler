@@ -38,6 +38,7 @@ void printStats(ostream& os, const Stats& s) {
     os << "candidate comparisons:     " << s.candidatePairs << " (naive all-pairs: " << s.naivePairs << ", "
        << setprecision(4) << pct(s.candidatePairs, s.naivePairs) << "%)\n"
        << setprecision(3);
+    os << "allowed overlap error:     " << s.overlapErrorLimit << "\n";
     os << "overlaps identified:       " << s.overlapsAccepted << "\n";
     os << "avg overlap identity:      " << s.avgOverlapIdentity << "\n";
     os << "avg overlap length:        " << s.avgOverlapLength << "\n";
@@ -55,6 +56,7 @@ void printStats(ostream& os, const Stats& s) {
         os << "reference covered:         " << s.refCovered << " (" << setprecision(2)
            << pct((size_t)s.refCovered, (size_t)s.refLength) << "%)\n"
            << setprecision(3);
+        os << "wrong joins:               " << s.misjoins << "\n";
         os << "edit distance:             " << s.editDistance << "\n";
         os << "accuracy (identity):       " << setprecision(4) << 100.0 * s.identity << "%\n"
            << setprecision(3);
@@ -80,7 +82,7 @@ void printStats(ostream& os, const Stats& s) {
 
 string statsCsvHeader() {
     return "reads,unique,candidate_pairs,naive_pairs,overlaps,avg_overlap_identity,contigs,length,n50,"
-           "incorporated_pct,identity_pct,edit_distance,tp,fp,fn,t_index,t_overlap,t_graph,t_layout,"
+           "incorporated_pct,identity_pct,edit_distance,tp,fp,fn,wrong_joins,t_index,t_overlap,t_graph,t_layout,"
            "t_polish,t_variants,t_total,peak_mb";
 }
 
@@ -90,7 +92,7 @@ string statsCsvRow(const Stats& s) {
     o << s.readsTotal << ',' << s.readsUnique << ',' << s.candidatePairs << ',' << s.naivePairs << ','
       << s.overlapsAccepted << ',' << s.avgOverlapIdentity << ',' << s.contigs << ','
       << s.reconstructionLength << ',' << s.n50 << ',' << pct(s.readsIncorporated, s.readsTotal) << ','
-      << 100.0 * s.identity << ',' << s.editDistance << ',' << s.tp << ',' << s.fp << ',' << s.fn << ','
+      << 100.0 * s.identity << ',' << s.editDistance << ',' << s.tp << ',' << s.fp << ',' << s.fn << ',' << s.misjoins << ','
       << s.tIndex << ',' << s.tOverlap << ',' << s.tGraph << ',' << s.tLayout << ',' << s.tPolish << ','
       << s.tVariants << ',' << s.tTotal << ',' << s.peakMemoryMB;
     return o.str();

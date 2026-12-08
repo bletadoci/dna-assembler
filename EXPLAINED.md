@@ -321,7 +321,8 @@ i letters of one string with the first j letters of the other. Two speed-ups:
 - **Banded:** only cells near the diagonal are filled, because the strings are nearly aligned already.
 - **Early stop:** give up as soon as there are too many errors.
 
-An overlap is accepted if it is at least **50 letters** long with at most **10%** errors.
+An overlap is accepted if it is at least **50 letters** long with at most **10%** errors. If the reads are
+noisy, the program notices (by checking a sample first) and allows up to **15%**.
 
 **3c. Classification.**
 
@@ -365,6 +366,17 @@ only if:
 
 If the second-best choice at a node is at least 90% as good as the best, it is counted as an
 **ambiguous junction**, often a sign of a repeated region.
+
+**Stopping at forks.** If two next reads are about equally good but do not overlap each other, they lead
+into different DNA, usually because a stretch appears twice. The program stops there instead of guessing:
+
+```
+              ┌── ...GGTTCA
+...ACGTACGT ──┤                 -> the contig ends at the fork
+              └── ...TTAGCC
+```
+
+This gives shorter contigs but far fewer wrongly glued ones.
 
 *Sample: 4,746 edges reduced to 784, then 388 chosen. No ambiguous junctions.*
 
@@ -492,6 +504,7 @@ The same text that is printed on screen.
 | indexed seeds | 59701 | Minimizers stored |
 | candidate comparisons | 43917 | Pairs actually checked (3.4% of all pairs) |
 | overlaps identified | 35873 | Pairs that really overlap |
+| allowed overlap error | 0.100 | Error limit chosen for this data |
 | avg overlap identity | 0.976 | Overlapping parts agree 97.6% |
 | avg overlap length | 100.988 | In letters |
 | edges (before/after TR) | 4746 / 784 | Graph arrows before and after removing shortcuts |
@@ -501,6 +514,7 @@ The same text that is printed on screen.
 | reconstruction length | 7985 | Total letters rebuilt |
 | largest contig / N50 | 7985 / 7985 | **N50**: half of all letters are in contigs at least this long |
 | reference covered | 99.81% | How much of the real genome was rebuilt |
+| wrong joins | 0 | Places where a contig jumps to an unrelated part of the genome |
 | edit distance | 25 | Letters that differ from the reference, including missing ones |
 | accuracy (identity) | 99.6875% | `1 - 25 / 8000` |
 | planted variants | 10 | In the answer key |
@@ -566,7 +580,7 @@ Add these to the `assemble` command.
 | `-k` | 16 | k-mer length (8 to 31) | Fewer false matches, but errors break more seeds |
 | `-w` | 6 | Minimizer window | Less memory, less sensitive |
 | `--min-overlap` | 50 | Shortest accepted overlap | Safer joins, maybe more contigs |
-| `--err` | 0.10 | Allowed error rate in an overlap | Accepts noisier (and more wrong) overlaps |
+| `--err` | automatic (0.10 to 0.15) | Allowed error rate in an overlap | Accepts noisier (and more wrong) overlaps |
 | `--min-hits` | 2 | Shared seeds needed | Fewer candidates |
 | `--max-occ` | 100 | Ignore k-mers seen more often than this | Repeats are considered more |
 | `--rounds` | 2 | Error-correction passes | Cleaner but slower |
@@ -575,7 +589,7 @@ Add these to the `assemble` command.
 | `--min-contig` | 150 | Shortest contig kept | Hides small pieces |
 | `--threads` | all | CPU threads | Faster |
 
-For noisy data (about 4% errors), `README.md` recommends `-k 11 -w 4 --err 0.15`.
+For noisy data (about 4% errors), `README.md` recommends adding `-k 11 -w 4`.
 
 ---
 
@@ -589,7 +603,8 @@ are things it cannot do with the data it is given.
 - **Long repeats** (longer than a read) cannot be resolved, so the result breaks into several contigs
   or may join the wrong pieces.
 - **Contig ends** with few reads are cut off.
-- **Greedy path selection** can make a wrong choice and never reconsiders it.
+- **Greedy path selection** can make a wrong choice and never reconsiders it. Stopping at forks prevents
+  most, but not all, wrong joins.
 - **Rare variants** below 20% or 4 reads are not reported.
 
 ### Fixed bugs
@@ -660,6 +675,27 @@ number was silently read as 0. *Fix:* both are rejected with a message.
 
 Effect of 8 to 14 on the benchmark: results are unchanged up to 300,000 reads. At 500,000 reads,
 contigs went from 8 to 7 and false alarms from 12 to 10.
+
+**15. Different results from the same input** (`src/assembler.cpp`). The order in which threads finished
+changed the output on noisy data. *Fix:* overlaps are sorted before use.
+
+**16. Wrong joins wrecked the score** (`src/mutations.cpp`). A contig glued from two distant places was
+reported as a deletion of thousands of letters, and accuracy could fall below zero (-80% in one test).
+*Fix:* such places are counted as **wrong joins** and each part is scored on its own.
+
+**17. Wrong joins at repeats** (`src/graph.cpp`). *Fix:* contigs stop at forks (step 4). In a test with
+300-letter repeats, wrong joins fell from 10 to 2, while contigs rose from 21 to 56. Normal test data went
+from 1 contig to 3. The small repeat example in `EXAMPLE.md` got worse.
+
+**18. Noisy reads broke the result into many pieces** (`src/assembler.cpp`). The 10% limit was too strict.
+*Fix:* it rises to 15% for noisy data. With 2% errors, contigs fell from 23 to 4 and false alarms from 18
+to 4; with 4% errors, from 544 to 201 and from 561 to 162.
+
+**One problem seen but not solved:** in one run with `--min-overlap 80` the program froze. It did not
+happen again in six repeats.
+
+**Code cleanup:** the code now uses `using namespace std;`, and unused pieces were removed (including the
+`--verbose` option, which did nothing).
 
 ### Why the limits above are not "fixed"
 

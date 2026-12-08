@@ -234,6 +234,61 @@ static void testLoadReads() {
     CHECK(!loadText("@a\nACGT\nIIII\nIIII\n", r));
 }
 
+static void testWrongJoinIsNotReportedAsAVariant() {
+    Rng rng(53);
+    const string ref = randomDna(rng, 20000);
+    const ReferenceIndex index(ref);
+    for (const bool flipped : {false, true}) {
+        const string distant = ref.substr(2000, 1500);
+        const string contig = ref.substr(12000, 1500) + (flipped ? revcomp(distant) : distant);
+        const ContigAlignment a = index.align(contig);
+        CHECK(a.ok && a.misjoins == 1);
+        CHECK(a.variants.empty() && a.editDistance <= 2);
+        Variant v;
+        v.type = "SNP";
+        v.cpos = 2000;
+        v.ref = string(1, contig[2000]);
+        a.toReference(v);
+        CHECK(v.pos >= 0 && v.ref == string(1, ref[v.pos]));
+    }
+    string longGap = ref.substr(4000, 3000);
+    longGap.erase(1500, 40);
+    const ContigAlignment a = index.align(longGap);
+    CHECK(a.misjoins == 0 && a.editDistance == 40);
+}
+
+static void testLongRepeatIsNotGluedWrongly() {
+    SimParams sp;
+    sp.genomeLen = 60000;
+    sp.repeats = 12;
+    sp.repeatLen = 300;
+    sp.seed = 1;
+    SimData d = simulate(sp);
+    Params p;
+    const AssemblyResult r = assembleReads(d.reads, p, &d.ref, &d.truth);
+    cout << "repeats: contigs=" << r.stats.contigs << " wrong joins=" << r.stats.misjoins << "\n";
+    CHECK(r.stats.misjoins <= 1);
+    CHECK(r.stats.identity > 0.95);
+}
+
+static void testSameResultForAnyThreadCount() {
+    SimParams sp;
+    sp.genomeLen = 20000;
+    sp.subRate = 0.03;
+    sp.seed = 3;
+    const SimData d = simulate(sp);
+    vector<string> results;
+    for (const int threads : {1, 4, 4}) {
+        Params p;
+        p.threads = threads;
+        vector<Read> reads = d.reads;
+        string all;
+        for (const auto& c : assembleReads(reads, p).contigs) all += c.seq + "\n";
+        results.push_back(all);
+    }
+    CHECK(results[0] == results[1] && results[1] == results[2]);
+}
+
 static void testEndToEnd() {
     SimParams sp;
     sp.genomeLen = 30000;
@@ -268,6 +323,9 @@ int main() {
     testDeletionBesideSnpStaysWhole();
     testContainedAtOffsetZero();
     testLoadReads();
+    testWrongJoinIsNotReportedAsAVariant();
+    testLongRepeatIsNotGluedWrongly();
+    testSameResultForAnyThreadCount();
     testEndToEnd();
     if (failures) {
         cerr << failures << " check(s) failed\n";

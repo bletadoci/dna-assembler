@@ -39,6 +39,11 @@ struct ContigAlignment {
     vector<int32_t> cmap;
     int64_t editDistance = 0;
     int64_t refStart = 0, refEnd = 0;
+    vector<pair<int64_t, int64_t>> spans;
+    vector<uint8_t> reversed;
+    size_t misjoins = 0;
+
+    void toReference(Variant& v) const;
 };
 
 class ReferenceIndex {
@@ -48,6 +53,7 @@ public:
     ContigAlignment align(const string& contig) const;
 
 private:
+    ContigAlignment alignBlock(const string& block, int64_t minDiag, int64_t maxDiag) const;
     string ref_;
     int k_;
     vector<pair<uint64_t, uint32_t>> kmers_;

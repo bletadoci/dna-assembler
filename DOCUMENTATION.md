@@ -57,7 +57,8 @@ dna-assembler/
 └── CHAT.md             saved question-and-answer session
 ```
 
-The source files contain no comments; this document is the reference for what each part does.
+The source files contain no comments; this document is the reference for what each part does. They use
+`using namespace std;` (inside `namespace dna` in headers).
 
 Everything lives in the namespace `dna`. The library (`dnacore`) contains all modules except `main.cpp`;
 both `dnaasm` (the CLI) and `dnatests` link against it. Windows builds link `psapi` for memory measurement,
@@ -113,7 +114,10 @@ reads ─► dedupe ─► KmerIndex ─► per-read candidates ─► banded ov
   | `k` | 16 | k-mer length (8–31) |
   | `w` | 6 | minimizer window (number of consecutive k-mers) |
   | `minOverlap` | 50 | minimum overlap length in bases |
-  | `maxErr` | 0.10 | maximum edit rate inside an accepted overlap |
+  | `maxErr` | 0.10 | maximum edit rate inside an accepted overlap (lower bound when adapting) |
+  | `adaptErr` | true | choose the overlap error limit from the data; off when `--err` is given |
+  | `adaptErrLimit` | 0.15 | highest limit the adaptation may choose |
+  | `forkRatio` | 0.80 | an edge scoring at least this × the best one is a real rival (see §4.4) |
   | `minHits` | 2 | minimum shared minimizers on one diagonal |
   | `maxOcc` | 100 | k-mers occurring more often than this are skipped (repeats) |
   | `clusterGap` | 8 | diagonals closer than this are merged into one seed cluster |
@@ -230,19 +234,25 @@ This removes the many long-range edges that exist at high coverage, typically cu
 alternative, so the best (nearest) neighbour is never dropped.
 
 **Ambiguity count.** For each node the best and second-best surviving edge scores are compared; if
-`second ≥ ambiguity · best` the node is counted as an ambiguous junction. These are the spots where
-several continuations are equally plausible (repeats, or variant-induced branches). The number is reported but
-the assembler does not guess: it simply keeps following the highest-scoring edges.
+`second ≥ ambiguity · best` the node is counted as an ambiguous junction. The number is only reported.
+
+**Forks (`isFork`).** A node is a fork when two of its surviving successors both score at least
+`forkRatio` × the best and have no overlap with each other, so they continue into different DNA. The layout
+stops there instead of guessing. This is the usual picture at the edge of a repeat longer than a read.
 
 **Greedy edge selection** (`selectBestOverlaps`)
 1. Collect all non-dropped edges, sort by score (descending; ties by smaller offset, then index).
 2. Accept an edge `u → v` only if `u` has no successor yet, `v` has no predecessor yet, and `u`'s and `v`'s
    reads are not already connected (**union-find** over reads). The union-find prevents cycles and prevents the
-   same read from being used twice in different places.
+   same read from being used twice in different places. An edge is also refused if either end is a fork, or if
+   it scores below `forkRatio` × the best edge of either end (otherwise a blocked best edge would be replaced by a
+   weaker, often wrong, one).
 3. When accepting, also set the twin link `v^1 → u^1` so the structure stays strand-symmetric.
 
 An earlier version used *mutual best* (both nodes must pick each other); it fragmented the 100 kb test into 47
-contigs. Greedy selection yields a single contig because one locally bad edge no longer blocks a join.
+contigs. Greedy selection with fork stopping gives 3 on the same kind of data. Without fork stopping it gave 1,
+but on repetitive genomes it glued distant regions together (10 wrong joins in a test with 300 bp repeats,
+2 with fork stopping).
 `next(u)` gives the successor, `prev(v)` is derived from the twin, and `nextOffset(u)` the offset used to
 splice sequences.
 
@@ -256,11 +266,13 @@ splice sequences.
    (`duplicatesRemoved`); the surviving read stores a *weight* = 1 + number of duplicates, so duplicates still
    count as "incorporated" when their representative is mapped. (A 64-bit collision is theoretically possible
    but astronomically unlikely.)
-2. **Index** all unique reads (`KmerIndex::build`).
+2. **Index** all unique reads (`KmerIndex::build`). Unless `--err` is given, `overlapErrorLimit` then aligns the
+   candidates of about 200 sampled reads and sets the limit to 4 × the median difference, kept between 0.10 and 0.15.
 3. **Overlaps (parallel).** For every read, query the index; for every hit align the pair
    (`alignOverlap`, reverse-complementing the target into a thread-local buffer when `rc`). Accepted overlaps
    update statistics; a `BContainedInA`/`AContainedInB` result sets the atomic "contained" flag of the smaller
-   read; a dovetail is appended to the thread's `OverlapRec` list. Lists are merged afterwards.
+   read; a dovetail is appended to the thread's `OverlapRec` list. Lists are merged and sorted by read pair, so the
+   result does not depend on the number of threads.
    `candidatePairs` counts how many pairs were actually aligned (the key efficiency metric).
 4. **Graph**: build, transitive reduction, greedy selection; edge counts are recorded.
 5. **Layout.** For each not-yet-used, non-contained read: walk *backwards* with `prev` to the start of its
@@ -333,7 +345,11 @@ subpopulation). It also returns, per read, whether it mapped.
   * Stores all *unique* 24-mers of the reference (sorted) – unique k-mers are unambiguous anchors.
   * `orientation(contig)` counts anchor matches for the contig and for its reverse complement and returns
     +1 / −1 / 0.
-  * `align(contig)`:
+  * `align(contig)` first splits the contig where its anchors jump: anchors from both strands are grouped into
+    segments whose diagonal changes by at most 100. Each further segment counts as one **wrong join**, the cut is
+    placed where the mismatches are fewest, and each part is aligned on its own (`alignBlock`, using only anchors
+    near that segment's diagonal). So a wrong join is not reported as a huge deletion; a real indel longer than
+    100 bp is counted as a wrong join too. Each part is aligned like this:
     1. Collect all `(contigPos, refPos)` anchor matches.
     2. Keep the longest chain with strictly increasing reference position (LIS in O(n log n)); this discards
        accidental matches.
@@ -349,11 +365,10 @@ subpopulation). It also returns, per read, whether it mapped.
        no variants), which protects memory.
     7. Produces `cmap` (contig position → reference position), edit distance, aligned/unaligned counts and the
        covered reference interval.
-* **`evaluateVariants(detected, truth, indelTol = 5, ref = nullptr)`** – a detected variant is a true positive if
+* **`evaluateVariants(detected, truth, ref, indelTol = 5)`** – a detected variant is a true positive if
   there is an unmatched truth variant of the same type (SNP: same position and alt base; INS/DEL: position within
   ±5, and applying either one to the reference gives the same sequence – indel placement is inherently ambiguous
-  in repeats/homopolymers; without `ref` only the lengths are compared, which only direct library calls can reach
-  because the command line requires `--ref` with `--truth`). Each truth
+  in repeats/homopolymers). Each truth
   entry can be matched once; a second detection of an already-matched truth variant is ignored (neither TP nor
   FP). Unmatched detections are false positives, unmatched truth entries false negatives.
 
@@ -371,6 +386,7 @@ Definitions:
 * *Accuracy (identity)* – `1 − editDistance / referenceLength`. Note that the planted variants are real
   differences from the reference, so even a perfect reconstruction has identity slightly below 100 %
   (e.g. 100 variants over 100 kb ≈ 99.9 %).
+* *Wrong joins* – places where a contig jumps to an unrelated part of the reference (§4.7).
 * `printStats` prints the human-readable report; `statsCsvHeader/Row` give one CSV line for benchmarks.
 
 ### 4.9 `simulator` – synthetic test data
@@ -440,7 +456,10 @@ Run `build/dnatests`. Checks:
 11. A 2-base deletion next to a SNP is reported as one deletion.
 12. A read starting together with a longer read counts as contained.
 13. Input loading: byte-order mark, trailing whitespace, cut-off FASTQ and missing `+` line.
-14. End-to-end on a simulated 30 kb genome: at least one contig, identity > 98 %, > 90 % of reads incorporated,
+14. A contig glued from two distant regions (either strand, or with a short tail) is counted as a wrong join.
+15. A genome with many 300 bp repeats gives at most one wrong join.
+16. 1 and 4 threads give identical contigs.
+17. End-to-end on a simulated 30 kb genome: at least one contig, identity > 98 %, > 90 % of reads incorporated,
    ≥ 70 % of planted variants found, candidate pairs < 5 % of all pairs.
 
 ---
@@ -448,14 +467,38 @@ Run `build/dnatests`. Checks:
 ## 7. Choosing parameters
 
 * **k and w** – seeds must survive the error rate. With ~1–2 % errors the defaults (k = 16, w = 6) work. With
-  ~4 % errors use `-k 11 -w 4 --err 0.15`. Smaller k finds more (and more false) candidates; larger k is
+  ~4 % errors add `-k 11 -w 4` (the error limit adjusts itself). Smaller k finds more (and more false) candidates; larger k is
   faster and more specific. Genomes with many repeats favour larger k and a lower `--max-occ`.
 * **`--min-overlap`** – below this overlaps are not trusted; must be far above chance matches and below the
   typical read length (50 for 150 bp reads).
-* **`--err`** – edit rate allowed in an overlap; roughly twice the per-read error rate.
+* **`--err`** – edit rate allowed in an overlap; roughly twice the per-read error rate. Chosen automatically when
+  not given.
 * **`--min-support` / `--min-frac`** – lower for sensitivity to low-frequency variants, higher to reduce false
   positives (needs deeper coverage for reliable calls).
 * **`--rounds`** – 2 is enough in tests; more rounds help only marginally.
+
+### Settings experiment (accuracy against time and memory)
+
+100 kb simulated genome, 20,000 reads. "Clean" has 1 % errors, "noisy" has 4 %. All 99 planted variants exist in
+both. Run times varied a lot between identical runs on the test laptop, so read them as rough. Measured just
+before two last small adjustments to link selection and the error sample.
+
+| Setting | Clean: contigs / accuracy / found / false / s / MB | Noisy: contigs / accuracy / found / false / s / MB |
+|---|---|---|
+| defaults (k 16, w 6, min-overlap 50) | 3 / 99.87 % / 99 / 0 / 5.6 / 41 | 201 / 99.55 % / 99 / 162 / 9.5 / 38 |
+| `-k 12` | 3 / 99.87 % / 99 / 0 / 5.7 / 42 | 62 / 99.81 % / 99 / 63 / 9.4 / 37 |
+| `-k 20` | 5 / 99.87 % / 99 / 0 / 9.7 / 41 | 463 / 98.02 % / 97 / 306 / 6.6 / 38 |
+| `-k 24` | 11 / 99.87 % / 99 / 0 / 12.1 / 39 | 560 / 94.45 % / 96 / 425 / 5.6 / 38 |
+| `-w 3` | 3 / 99.87 % / 99 / 0 / 13.9 / 51 | 101 / 99.78 % / 99 / 75 / 9.3 / 47 |
+| `-w 12` | 4 / 99.87 % / 99 / 0 / 10.6 / 34 | 428 / 98.67 % / 99 / 310 / 7.0 / 33 |
+| `--min-overlap 35` | 3 / 99.87 % / 99 / 0 / 8.4 / 42 | 201 / 99.55 % / 99 / 162 / 8.5 / 38 |
+| `--min-overlap 80` | 5 / 99.87 % / 99 / 0 / 7.2 / 37 | 201 / 99.55 % / 99 / 162 / 7.5 / 38 |
+| `--err 0.05` | 179 / 99.82 % / 99 / 22 / 3.6 / 38 | 293 / 57.55 % / 59 / 163 / 2.0 / 35 |
+| `--err 0.10` | 3 / 99.87 % / 99 / 0 / 5.2 / 41 | 594 / 94.98 % / 92 / 396 / 4.2 / 39 |
+| `--err 0.15` | 3 / 99.87 % / 99 / 0 / 6.5 / 41 | 201 / 99.55 % / 99 / 162 / 5.7 / 38 |
+
+What it shows: the error limit matters most (too low loses accuracy), a smaller k or w helps noisy data, a smaller
+w costs memory, and the minimum overlap has little effect between 35 and 80.
 
 ---
 
@@ -471,7 +514,8 @@ Run `build/dnatests`. Checks:
 
 ## 9. Known limitations and honest notes
 
-* **Repeats longer than a read** cannot be resolved by overlaps; they show up as ambiguous junctions or
+* **Repeats longer than a read** cannot be resolved by overlaps. Contigs stop at forks, which costs length, and
+  some wrong joins still get through, for example when the copies' edges differ by less than the error limit. They show up as ambiguous junctions or
   contig breaks (`contigs > 1`). The assembler does not use paired-end information.
 * **Haploid model.** Fixed differences from a reference require `--ref`; without it only minority alleles in
   the pileup are reported. Heterozygous diploid calling is not implemented as such (the subpopulation model
@@ -485,5 +529,6 @@ Run `build/dnatests`. Checks:
   different positions in repeats/homopolymers. The two placements must still produce the same sequence.
 * **Memory** is dominated by the seed index and the stored overlaps (~1.6 KB per read at 500k reads);
   genomes far beyond a few megabases would need a disk-backed or sharded index.
-* The pipeline is deterministic for a given input and thread count except for the order of equal-score
-  tie-breaks inside parallel stages, which does not affect the results measured here.
+* The result for a given input does not depend on the number of threads.
+* In one test run with `--min-overlap 80` the program stopped responding. It did not happen again in six repeats
+  and the cause is unknown.

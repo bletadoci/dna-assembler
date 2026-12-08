@@ -22,6 +22,7 @@ struct Stats {
     size_t overlapsAccepted = 0;
     double avgOverlapIdentity = 0;
     double avgOverlapLength = 0;
+    double overlapErrorLimit = 0;
     size_t edgesBefore = 0, edgesAfter = 0, links = 0, ambiguousJunctions = 0;
     size_t contigs = 0;
     size_t reconstructionLength = 0;
@@ -34,6 +35,7 @@ struct Stats {
     long long editDistance = 0;
     long long refCovered = 0;
     long long refLength = 0;
+    size_t misjoins = 0;
     bool hasTruth = false;
     size_t truthVariants = 0, detectedVariants = 0, tp = 0, fp = 0, fn = 0;
 };
