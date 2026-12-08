@@ -103,8 +103,7 @@ void KmerIndex::query(const string& q, int64_t minTarget, const Params& p, vecto
         uint8_t rc;
         int32_t diag;
     };
-    thread_local vector<Raw> raw;
-    raw.clear();
+    vector<Raw> raw;
     for (const auto& m : mz) {
         auto lo = lower_bound(seeds_.begin(), seeds_.end(), m.h,
                                    [](const Seed& s, uint64_t h) { return s.h < h; });

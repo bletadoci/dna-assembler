@@ -17,8 +17,8 @@ bool alignToContig(const string& q, const string& C, int x, int W, int maxCost,
     const int L = (int)q.size(), lc = (int)C.size();
     const int width = 2 * W + 1;
     const int INF = 1 << 28;
-    thread_local vector<uint8_t> dir;
-    thread_local vector<int> prev, cur;
+    vector<uint8_t> dir;
+    vector<int> prev, cur;
     dir.assign((size_t)(L + 1) * width, 0);
     prev.assign(width + 1, INF);
     cur.assign(width + 1, INF);

@@ -11,7 +11,7 @@ int bandedEditDistance(const char* a, int la, const char* b, int lb, int band, i
     if (abs(la - lb) > band) return maxEd + 1;
     const int INF = 1 << 28;
     const int width = 2 * band + 1;
-    thread_local vector<int> prevRow, curRow;
+    vector<int> prevRow, curRow;
     prevRow.assign(width + 2, INF);
     curRow.assign(width + 2, INF);
     for (int j = 0; j <= min(lb, band); j++) prevRow[j + band] = j;
